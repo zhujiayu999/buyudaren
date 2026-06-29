@@ -23,7 +23,7 @@
             this.h=BULLET_SIZE[this.type].h;
             this.rotate=rotate;
             //炮弹向前运动的增量
-            this.speed=this.type*3.5;
+            this.speed=this.type*3.5*((g.config && g.config.bulletSpeedMultiplier) || 1);
             //将炮弹向前运动的增量根据三角函数分解到this.dx和this.dy上
             this.dx=Math.sin(this.rotate*Math.PI/180)*this.speed;
             this.dy=Math.cos(this.rotate*Math.PI/180)*this.speed;

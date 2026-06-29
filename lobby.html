@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>FishJoy 局域网大厅</title>
+    <link rel="icon" href="data:,">
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100dvh;
+            color: #eef7ff;
+            font: 14px/1.5 Arial, "Microsoft YaHei", sans-serif;
+            background:
+                linear-gradient(180deg, rgba(8, 30, 48, .72), rgba(5, 15, 28, .94)),
+                url("images/game_bg_2_hd.jpg") center / cover fixed;
+        }
+
+        button,
+        input {
+            font: inherit;
+        }
+
+        button {
+            min-height: 34px;
+            border: 0;
+            border-radius: 6px;
+            color: #052436;
+            background: #67e8f9;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        button.secondary,
+        a.button {
+            color: #dff7ff;
+            background: rgba(15, 37, 56, .86);
+            border: 1px solid rgba(148, 216, 244, .26);
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 34px;
+            padding: 0 12px;
+            border-radius: 6px;
+            font-weight: 700;
+        }
+
+        input {
+            width: 100%;
+            min-height: 34px;
+            border: 1px solid rgba(148, 216, 244, .28);
+            border-radius: 6px;
+            padding: 0 10px;
+            color: #ecfeff;
+            background: rgba(6, 22, 36, .78);
+            outline: none;
+        }
+
+        input::placeholder {
+            color: rgba(224, 247, 255, .56);
+        }
+
+        .shell {
+            width: min(1180px, calc(100vw - 28px));
+            margin: 0 auto;
+            padding: 18px 0 28px;
+        }
+
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            margin-bottom: 14px;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 26px;
+            letter-spacing: 0;
+        }
+
+        .top-actions {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+
+        .panel {
+            background: rgba(8, 24, 38, .82);
+            border: 1px solid rgba(148, 216, 244, .2);
+            border-radius: 8px;
+            box-shadow: 0 12px 34px rgba(0, 0, 0, .22);
+        }
+
+        .create-panel {
+            display: grid;
+            grid-template-columns: minmax(140px, 1fr) minmax(140px, 1fr) minmax(120px, 180px) auto;
+            gap: 10px;
+            padding: 12px;
+            margin-bottom: 14px;
+        }
+
+        .status {
+            min-height: 20px;
+            margin: 0 0 10px;
+            color: #bae6fd;
+        }
+
+        .room-list {
+            display: grid;
+            gap: 10px;
+        }
+
+        .room-row {
+            display: grid;
+            grid-template-columns: minmax(170px, 1.4fr) minmax(96px, .75fr) minmax(128px, .8fr) minmax(150px, .9fr) minmax(120px, .8fr) minmax(120px, .8fr) minmax(250px, 1.15fr);
+            gap: 10px;
+            align-items: center;
+            padding: 12px;
+        }
+
+        .room-row.header {
+            min-height: 36px;
+            padding: 8px 12px;
+            color: #9bdcf7;
+            font-size: 12px;
+            text-transform: uppercase;
+            background: rgba(4, 17, 29, .86);
+            box-shadow: none;
+        }
+
+        .room-name strong {
+            display: block;
+            font-size: 16px;
+            color: #ffffff;
+        }
+
+        .room-name span,
+        .muted {
+            color: #9bdcf7;
+            font-size: 12px;
+        }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 64px;
+            min-height: 26px;
+            padding: 0 8px;
+            border-radius: 999px;
+            color: #cdf7ff;
+            background: rgba(14, 116, 144, .36);
+            border: 1px solid rgba(103, 232, 249, .28);
+            white-space: nowrap;
+        }
+
+        .badge.settled {
+            color: #fde68a;
+            background: rgba(146, 64, 14, .36);
+            border-color: rgba(251, 191, 36, .28);
+        }
+
+        .join-cell {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+
+        .join-cell input {
+            flex: 1 1 96px;
+            min-width: 84px;
+        }
+
+        .join-cell button,
+        .join-cell a.button {
+            min-width: 62px;
+            padding: 0 9px;
+        }
+
+        .empty {
+            padding: 26px;
+            text-align: center;
+            color: #bae6fd;
+        }
+
+        @media (max-width: 900px) {
+            .topbar {
+                align-items: flex-start;
+                flex-direction: column;
+            }
+
+            .top-actions {
+                justify-content: flex-start;
+            }
+
+            .create-panel,
+            .room-row {
+                grid-template-columns: 1fr;
+            }
+
+            .room-row.header {
+                display: none;
+            }
+
+            .join-cell input {
+                flex-basis: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+<main class="shell">
+    <header class="topbar">
+        <h1>FishJoy 局域网大厅</h1>
+        <div class="top-actions">
+            <a class="button" href="room.html">默认房间</a>
+            <a class="button" href="room-history.html">房间历史</a>
+            <a class="button" href="admin.html" target="_blank">后台</a>
+            <button class="secondary" id="refreshBtn">刷新</button>
+        </div>
+    </header>
+
+    <section class="create-panel panel">
+        <input id="roomNameInput" maxlength="24" placeholder="房间名">
+        <input id="roomIdInput" maxlength="32" placeholder="房间ID">
+        <input id="roomPasswordInput" maxlength="24" type="password" autocomplete="off" placeholder="口令">
+        <button id="createBtn">创建</button>
+    </section>
+
+    <p id="status" class="status"></p>
+
+    <section class="room-list" id="roomList">
+        <div class="room-row header panel">
+            <span>房间</span>
+            <span>状态</span>
+            <span>人数</span>
+            <span>房主</span>
+            <span>局号</span>
+            <span>口令</span>
+            <span>操作</span>
+        </div>
+    </section>
+</main>
+
+<script>
+(function () {
+    var DEFAULT_ROOM_ID = "main";
+    var PASSWORD_KEY = "fishjoy_room_password";
+
+    function $(id) {
+        return document.getElementById(id);
+    }
+
+    function normalizeRoomId(value) {
+        var normalized = String(value || DEFAULT_ROOM_ID)
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]/g, "")
+            .slice(0, 32);
+        return normalized || DEFAULT_ROOM_ID;
+    }
+
+    function formatTime(ms) {
+        var totalSeconds = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+        var minutes = Math.floor(totalSeconds / 60);
+        var seconds = totalSeconds % 60;
+        return (minutes < 10 ? "0" + minutes : minutes) + ":" + (seconds < 10 ? "0" + seconds : seconds);
+    }
+
+    function roomPasswordKey(roomId) {
+        return PASSWORD_KEY + ":" + normalizeRoomId(roomId);
+    }
+
+    function saveRoomPassword(roomId, password) {
+        var normalized = String(password || "").trim().slice(0, 24);
+        var key = roomPasswordKey(roomId);
+        if (normalized) {
+            localStorage.setItem(key, normalized);
+        } else {
+            localStorage.removeItem(key);
+        }
+        if (normalizeRoomId(roomId) === DEFAULT_ROOM_ID) {
+            if (normalized) {
+                localStorage.setItem(PASSWORD_KEY, normalized);
+            } else {
+                localStorage.removeItem(PASSWORD_KEY);
+            }
+        }
+    }
+
+    function requestJson(url, options) {
+        return fetch(url, options).then(function (response) {
+            return response.json().then(function (data) {
+                if (!response.ok || data.ok === false) {
+                    throw new Error(data.message || ("请求失败 " + response.status));
+                }
+                return data;
+            });
+        });
+    }
+
+    function postJson(url, payload) {
+        var headers = { "Content-Type": "application/json" };
+        var adminToken = localStorage.getItem("fishjoy_admin_token") || "";
+        if (adminToken) {
+            headers.Authorization = "Bearer " + adminToken;
+        }
+        return requestJson(url, {
+            method: "POST",
+            headers: headers,
+            body: JSON.stringify(payload || {})
+        });
+    }
+
+    function setStatus(text) {
+        $("status").textContent = text || "";
+    }
+
+    function makeCell(text) {
+        var el = document.createElement("span");
+        el.textContent = text;
+        return el;
+    }
+
+    function joinRoom(roomId, password) {
+        saveRoomPassword(roomId, password);
+        window.location.href = "room.html?roomId=" + encodeURIComponent(normalizeRoomId(roomId));
+    }
+
+    function archiveRoom(roomId) {
+        var normalized = normalizeRoomId(roomId);
+        setStatus("归档房间中");
+        return postJson("/api/lobby/archive", { roomId: normalized })
+            .then(function (data) {
+                renderRooms(data.rooms || []);
+                setStatus("房间已归档");
+            })
+            .catch(function (error) {
+                setStatus(error.message || "归档失败");
+            });
+    }
+
+    function renderRooms(rooms) {
+        var list = $("roomList");
+        var header = list.querySelector(".header");
+        list.textContent = "";
+        if (header) {
+            list.appendChild(header);
+        }
+        if (!rooms.length) {
+            var empty = document.createElement("div");
+            empty.className = "empty panel";
+            empty.textContent = "暂无房间";
+            list.appendChild(empty);
+            return;
+        }
+        rooms.forEach(function (room) {
+            var row = document.createElement("div");
+            row.className = "room-row panel";
+
+            var name = document.createElement("div");
+            name.className = "room-name";
+            var title = document.createElement("strong");
+            title.textContent = room.name || room.id;
+            var id = document.createElement("span");
+            id.textContent = room.id;
+            name.appendChild(title);
+            name.appendChild(id);
+            row.appendChild(name);
+
+            var phase = document.createElement("span");
+            phase.className = "badge" + (room.phase === "settled" ? " settled" : "");
+            phase.textContent = room.phase === "settled" ? "结算" : "进行中";
+            row.appendChild(phase);
+
+            row.appendChild(makeCell("炮台 " + room.seated + "/" + room.maxPlayers + "，观战 " + room.spectators));
+            row.appendChild(makeCell(room.hostName || "暂无"));
+            row.appendChild(makeCell("#" + room.roundNo + " / " + formatTime(room.remainingMs)));
+            row.appendChild(makeCell(room.passwordRequired ? "已开启" : "未开启"));
+
+            var join = document.createElement("div");
+            join.className = "join-cell";
+            var password = document.createElement("input");
+            password.type = "password";
+            password.maxLength = 24;
+            password.autocomplete = "off";
+            password.placeholder = "口令";
+            password.onkeydown = function (event) {
+                if (event.key === "Enter") {
+                    joinRoom(room.id, password.value);
+                }
+            };
+            var button = document.createElement("button");
+            button.textContent = "进入";
+            button.onclick = function () {
+                joinRoom(room.id, password.value);
+            };
+            var history = document.createElement("a");
+            history.className = "button secondary";
+            history.href = "room-history.html?roomId=" + encodeURIComponent(room.id);
+            history.textContent = "历史";
+            join.appendChild(password);
+            join.appendChild(button);
+            join.appendChild(history);
+            if (room.id !== DEFAULT_ROOM_ID) {
+                var archive = document.createElement("button");
+                archive.className = "secondary";
+                archive.type = "button";
+                archive.textContent = "归档";
+                archive.onclick = function () {
+                    archiveRoom(room.id);
+                };
+                join.appendChild(archive);
+            }
+            row.appendChild(join);
+
+            list.appendChild(row);
+        });
+    }
+
+    function refreshRooms() {
+        setStatus("加载房间中");
+        return requestJson("/api/lobby/rooms")
+            .then(function (data) {
+                renderRooms(data.rooms || []);
+                setStatus("房间数 " + (data.rooms || []).length + " / " + data.maxRooms);
+            })
+            .catch(function (error) {
+                setStatus(error.message || "房间加载失败");
+            });
+    }
+
+    function createRoom() {
+        var name = $("roomNameInput").value.trim();
+        var roomId = $("roomIdInput").value.trim();
+        var password = $("roomPasswordInput").value.trim();
+        setStatus("创建房间中");
+        return postJson("/api/lobby/create", {
+            roomId: roomId,
+            name: name || roomId,
+            password: password
+        }).then(function (data) {
+            saveRoomPassword(data.room.id, password);
+            window.location.href = "room.html?roomId=" + encodeURIComponent(data.room.id);
+        }).catch(function (error) {
+            setStatus(error.message || "创建失败");
+        });
+    }
+
+    $("refreshBtn").onclick = refreshRooms;
+    $("createBtn").onclick = createRoom;
+    $("roomNameInput").onkeydown = function (event) {
+        if (event.key === "Enter") {
+            createRoom();
+        }
+    };
+    $("roomIdInput").onkeydown = function (event) {
+        if (event.key === "Enter") {
+            createRoom();
+        }
+    };
+    $("roomPasswordInput").onkeydown = function (event) {
+        if (event.key === "Enter") {
+            createRoom();
+        }
+    };
+
+    refreshRooms();
+    setInterval(refreshRooms, 4000);
+})();
+</script>
+</body>
+</html>

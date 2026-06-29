@@ -1,26 +1,83 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>[捕鱼达人-FishJoy]BY-Sherry</title>
+    <title>捕鱼达人 - FishJoy</title>
     <style>
-        *{
+        * {
             padding: 0;
             margin: 0;
+            box-sizing: border-box;
         }
-        body{
-            background:#000;
-            text-align:center;
-            overflow:hidden;
+        body {
+            background: #000;
+            text-align: center;
+            overflow: hidden;
         }
-        #mycanvas{
-            margin:30px auto;
+        #mycanvas {
+            margin: 30px auto;
+        }
+        #toolbar {
+            position: fixed;
+            top: 10px;
+            right: 12px;
+            z-index: 2;
+            display: flex;
+            gap: 8px;
+            font: 14px/1.4 Arial, "Microsoft YaHei", sans-serif;
+        }
+        #toolbar a,
+        #toolbar select {
+            color: #f8fafc;
+            background: rgba(0, 0, 0, .55);
+            border: 1px solid rgba(255, 255, 255, .25);
+            padding: 6px 10px;
+            text-decoration: none;
+            font: inherit;
+        }
+        #toolbar a:hover,
+        #toolbar select:hover {
+            background: rgba(18, 82, 138, .85);
+        }
+        #playerPanel {
+            position: fixed;
+            top: 10px;
+            left: 12px;
+            z-index: 2;
+            min-width: 210px;
+            color: #f8fafc;
+            background: rgba(0, 0, 0, .58);
+            border: 1px solid rgba(255, 255, 255, .24);
+            padding: 8px 10px;
+            text-align: left;
+            font: 13px/1.45 Arial, "Microsoft YaHei", sans-serif;
+        }
+        #playerPanel strong {
+            display: block;
+            font-size: 14px;
+        }
+        #playerPanel .money {
+            color: #ffd866;
+            font-weight: 700;
+        }
+        #playerPanel .cost {
+            color: #fca5a5;
+            font-weight: 700;
+        }
+        #playerPanel .hint {
+            min-height: 18px;
+            color: #9ee7ff;
         }
     </style>
     <script type="text/javascript" src="js/underscore-min.js"></script>
     <script type="text/javascript" src="js/SimpleJavaScriptInheritance.js"></script>
+    <script type="text/javascript" src="js/GameConfig.js"></script>
+    <script type="text/javascript" src="js/PlayerStore.js"></script>
+    <script type="text/javascript" src="js/MusicManager.js"></script>
+    <script type="text/javascript" src="js/SoundManager.js"></script>
     <script type="text/javascript" src="js/game.js"></script>
     <script type="text/javascript" src="js/Actor.js"></script>
+    <script type="text/javascript" src="js/HitEffect.js"></script>
     <script type="text/javascript" src="js/Background.js"></script>
     <script type="text/javascript" src="js/Sence.js"></script>
     <script type="text/javascript" src="js/Fish.js"></script>
@@ -32,12 +89,34 @@
     <script type="text/javascript" src="js/Coin.js"></script>
     <script type="text/javascript" src="js/Score.js"></script>
     <script type="text/javascript" src="js/CoinText.js"></script>
-
 </head>
 <body>
+<aside id="playerPanel">
+    <strong id="playerName">游客</strong>
+    <div>金币：<span id="playerCoins" class="money">0</span></div>
+    <div>本局盈亏：<span id="roundNet">0</span></div>
+    <div>本炮消耗：<span id="shotCost" class="cost">0</span></div>
+    <div id="economyHint" class="hint"></div>
+</aside>
+<nav id="toolbar">
+    <a href="lobby.html">局域网大厅</a>
+    <a href="admin.html" target="_blank">后台设置</a>
+    <select id="musicSelect" title="切换背景音乐">
+        <option value="classic">经典原版</option>
+        <option value="reef">珊瑚慢游</option>
+        <option value="arcade">街机追击</option>
+    </select>
+</nav>
 <canvas id="mycanvas" width="800" height="600"></canvas>
-</body>
 <script type="text/javascript">
-    var g=new Game("mycanvas","R.txt");
+    var g = new Game("mycanvas", "R.txt");
+    var musicSelect = document.getElementById("musicSelect");
+    musicSelect.value = GameConfig.get().bgmTrack;
+    musicSelect.onchange = function () {
+        if (g.music) {
+            g.music.switchTo(musicSelect.value);
+        }
+    };
 </script>
+</body>
 </html>

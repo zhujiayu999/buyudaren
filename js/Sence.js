@@ -10,7 +10,7 @@
 			g.senceNumber=number;
 			if(g.senceNumber==0){
 				//暂停背景音乐
-				g.bg_music.pause();
+				g.music.pause();
 				//new出background实例
 				g.bg=new Background();
 				//设置开始游戏logo资源 初始位置
@@ -21,6 +21,7 @@
 
 
 			}else if(g.senceNumber==1){
+				g.startRound();
 				//重置游戏时间
 				g.gt = 0;
                 //清空子弹数组
@@ -28,15 +29,13 @@
                 //清空鱼数组
                 g.fishArr = [];
 				//添加背景音乐
-				g.bg_music.src='music/bg.ogg';
-				g.bg_music.loop=true;
-				g.bg_music.play();
+				g.music.play();
 				//new出background实例
 				g.bg=new Background();
 				//new出炮台
 				g.cannonBottom=new CannonBottom();
 				//new出炮
-				g.cannon=new Cannon(_.random(1,7),431,570);
+				g.cannon=new Cannon((g.config && g.config.initialCannonLevel) || _.random(1,7),431,570);
 				//new出分数
 				g.scoreNumber=new Score();
 				//备份炮弹个数
@@ -59,8 +58,9 @@
 				this.cannonMinusY=565;
 
 			}else if(g.senceNumber==2){
+				g.finishRound();
 				//暂停背景音乐
-				g.bg_music.pause();
+				g.music.pause();
 				//new出background实例
 				g.bg=new Background();
 				//设置游戏分数结算图片资源 初始位置
@@ -92,7 +92,7 @@
 
 				//new出鱼的实例 根据decoration的值判断鱼的初始方向，decoration的范围为（-0.5,0.5）
 				var decoration=Math.random()-0.5;
-				var standard=0.1;
+				var standard=(g.config && g.config.fishSpawnChance) || 0.1;
 					if(standard>Math.random()){
 						if(decoration<0){
 							var fish=new Fish(_.random(1,5), g.canvas.width+50,rnd(0,g.canvas.height),rnd(91,269));
@@ -128,14 +128,16 @@
 				//遍历鱼数组 判断子弹与鱼是否相撞
 				this.fishAndBulletIsEmit();
 				//增加炮弹数量
-				if((parseInt((g.score - 0) / 20))> 0){
-					g.bulletCount += (parseInt((g.score - 0) / 20) - g.a);
-					g.a = parseInt((g.score - 0) / 20);
+				var ammoRewardStep=(g.config && g.config.ammoRewardStep) || 20;
+				if((parseInt((g.score - 0) / ammoRewardStep))> 0){
+					g.bulletCount += (parseInt((g.score - 0) / ammoRewardStep) - g.a);
+					g.a = parseInt((g.score - 0) / ammoRewardStep);
 				}
 
 				//判断炮弹次数是否用完
 				if(g.bulletCount<=0){
 					console.log("炮弹次数用尽了");
+					g.roundEndMessage="弹药用尽";
 					this.changeSense(2);
 				}
 			}else if(g.senceNumber==2){
@@ -186,8 +188,9 @@
 							g.cannon.type++;
 							console.log(g.cannon.type);
 							//如果炮弹类型达到最大 则return
-							if(g.cannon.type>7){
-								g.cannon.type=7;
+							var maxCannonLevel=(g.config && g.config.maxCannonLevel) || 7;
+							if(g.cannon.type>maxCannonLevel){
+								g.cannon.type=maxCannonLevel;
 								return;
 							}
 
@@ -204,9 +207,19 @@
 						}else{
 							//TODO:置入炮弹发射声音
 							//添加炮弹发射的声音文件
-							var oM=new Audio();
-							oM.src="music/bullet.ogg";
-							oM.play();
+							if(g.bulletCount<=0){
+								g.setEconomyMessage("弹药不足");
+								return;
+							}
+							if(!g.spendForShot(g.cannon.type)){
+								if(g.playerStore && g.playerStore.current().coins < g.getShotCost(1)){
+									g.roundEndMessage="金币不足";
+									g.setEconomyMessage("金币不足，本局结算");
+									self.changeSense(2);
+								}
+								return;
+							}
+							g.sound.play("shoot",0.65);
 							//记录鼠标点击的位置
 							var cx=event.clientX-g.canvas.offsetLeft- g.cannon.x;
 							var cy= g.cannon.y-(event.clientY+g.canvas.offsetTop);
@@ -244,33 +257,25 @@
 		},
 		fishAndBulletIsEmit:function(){
 			var self=this;
-			var writeBullet;
-            writeBullet = false;
-			//遍历鱼数组 判断子弹与鱼是否相撞
-			_.each(g.fishArr,function(fish){
-				_.each(g.arrBullet,function(bullet){
-                    if(!writeBullet){
-                        writeBullet = bullet;
-                    }
-					if(fish.isCrash(writeBullet)){
+			// 每颗子弹最多结算一次命中，避免同一条鱼被重复发奖。
+			for(var bulletIndex=g.arrBullet.length-1; bulletIndex>=0; bulletIndex--){
+				var bullet=g.arrBullet[bulletIndex];
+				for(var fishIndex=g.fishArr.length-1; fishIndex>=0; fishIndex--){
+					var fish=g.fishArr[fishIndex];
+					if(fish.isCrash(bullet)){
 						self.emitFishArr.push({"x":fish.x,"y":fish.y,"rotate":fish.rotate,"type":fish.type,"score":fish.score});
-                        g.fishArr= _.without(g.fishArr,fish);
-                        g.actors= _.without(g.actors,fish);
-
-                        //将子弹从数组中移除
-						g.arrBullet= _.without(g.arrBullet,bullet);
-						console.log(writeBullet);
-						// //console.log("撞上啦！！！");
-					};
-				});
-			});
+						g.fishArr.splice(fishIndex,1);
+						g.actors= _.without(g.actors,fish);
+						g.arrBullet.splice(bulletIndex,1);
+						break;
+					}
+				}
+			}
 
 			_.each(self.emitFishArr,function(emitFish){
 				//TODO:置入金币声音
 				//碰撞的时候添加金币的声音文件
-				var oM=new Audio();
-				oM.src="music/coin.ogg";
-				oM.play();
+				g.sound.play("coin",0.75);
 				//鱼被炮弹打中的位置 就是金币、渔网、死鱼new的初始位置
 				var x=emitFish.x;
 				var y=emitFish.y;
@@ -280,7 +285,9 @@
 				var type=emitFish.type;
 				//记录鱼的分数
 				var score=emitFish.score;
+				var reward=g.rewardFish(score,type);
 				console.log("当前鱼的分数："+score);
+				g.addHitFeedback(x,y,type,reward);
 				//改变总分数
 				g.score+=score;
 				console.log("总分数："+g.score);
@@ -294,7 +301,7 @@
 				var dieFish=new DieFish(type,x,y,rotate);
 				//碰撞之后 new出钱币
 				var coin=new Coin(type,x,y);
-				var coinNumber=new CoinText(score,x,y);
+				var coinNumber=new CoinText(reward,x,y);
 
 			})
 		}

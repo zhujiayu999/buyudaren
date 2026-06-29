@@ -13,15 +13,16 @@
             this.x=x;
             this.y=y;
             this.type=type;
-            this.score=FISH_SIZE[this.type].score;
+            var config = g.config || {};
+            this.score=Math.round(FISH_SIZE[this.type].score * (config.fishScoreMultiplier || 1));
             this.w=FISH_SIZE[this.type].w;
             this.h=FISH_SIZE[this.type].h;
             //鱼的半径
-            this.collR=FISH_SIZE[this.type].collR;
+            this.collR=FISH_SIZE[this.type].collR * (config.hitRadiusMultiplier || 1);
             this.rotate=rotate;
             this.bgidx=0;
             //鱼向前运动的增量
-            this.speed=1;
+            this.speed=1 * (config.fishSpeedMultiplier || 1);
             //将鱼向前运动的增量根据三角函数分解到this.dx和this.dy上
             this.dx=Math.cos(this.rotate*Math.PI/180)*this.speed;
             this.dy=Math.sin(this.rotate*Math.PI/180)*this.speed;

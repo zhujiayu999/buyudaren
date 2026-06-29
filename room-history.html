@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>FishJoy 房间历史</title>
+    <link rel="icon" href="data:,">
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100dvh;
+            color: #eef7ff;
+            font: 14px/1.5 Arial, "Microsoft YaHei", sans-serif;
+            background:
+                linear-gradient(180deg, rgba(8, 30, 48, .74), rgba(5, 15, 28, .96)),
+                url("images/game_bg_2_hd.jpg") center / cover fixed;
+        }
+
+        button,
+        input {
+            font: inherit;
+        }
+
+        button,
+        a.button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 34px;
+            border: 0;
+            border-radius: 6px;
+            padding: 0 12px;
+            color: #052436;
+            background: #67e8f9;
+            font-weight: 700;
+            text-decoration: none;
+            cursor: pointer;
+        }
+
+        button.secondary,
+        a.button.secondary {
+            color: #dff7ff;
+            background: rgba(15, 37, 56, .86);
+            border: 1px solid rgba(148, 216, 244, .26);
+        }
+
+        input {
+            width: 100%;
+            min-height: 34px;
+            border: 1px solid rgba(148, 216, 244, .28);
+            border-radius: 6px;
+            padding: 0 10px;
+            color: #ecfeff;
+            background: rgba(6, 22, 36, .78);
+            outline: none;
+        }
+
+        .shell {
+            width: min(1180px, calc(100vw - 28px));
+            margin: 0 auto;
+            padding: 18px 0 28px;
+        }
+
+        .topbar,
+        .filters {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-bottom: 14px;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 26px;
+            letter-spacing: 0;
+        }
+
+        .actions {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .panel {
+            background: rgba(8, 24, 38, .82);
+            border: 1px solid rgba(148, 216, 244, .2);
+            border-radius: 8px;
+            box-shadow: 0 12px 34px rgba(0, 0, 0, .22);
+        }
+
+        .filters {
+            padding: 12px;
+        }
+
+        .filters input {
+            max-width: 280px;
+        }
+
+        .status {
+            min-height: 20px;
+            margin: 0 0 10px;
+            color: #bae6fd;
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: minmax(300px, 440px) minmax(0, 1fr);
+            gap: 12px;
+        }
+
+        .match-list,
+        .detail {
+            min-height: 360px;
+            overflow: hidden;
+        }
+
+        .match-row,
+        .player-row,
+        .hit-row {
+            display: grid;
+            gap: 8px;
+            align-items: center;
+            border-top: 1px solid rgba(148, 216, 244, .14);
+            padding: 10px 12px;
+        }
+
+        .match-row {
+            grid-template-columns: 1fr auto;
+            cursor: pointer;
+        }
+
+        .match-row:first-child,
+        .player-row:first-child,
+        .hit-row:first-child {
+            border-top: 0;
+        }
+
+        .match-row.selected {
+            background: rgba(14, 116, 144, .28);
+        }
+
+        .match-row strong,
+        .player-row strong,
+        .hit-row strong {
+            display: block;
+            color: #ffffff;
+        }
+
+        .muted {
+            color: #9bdcf7;
+            font-size: 12px;
+        }
+
+        .score {
+            color: #fde68a;
+            font-weight: 700;
+            text-align: right;
+        }
+
+        .summary {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 8px;
+            padding: 12px;
+        }
+
+        .stat {
+            border: 1px solid rgba(148, 216, 244, .16);
+            border-radius: 6px;
+            padding: 9px;
+            background: rgba(6, 22, 36, .5);
+        }
+
+        .stat b {
+            display: block;
+            color: #fff;
+            font-size: 18px;
+        }
+
+        .player-row {
+            grid-template-columns: 56px 1fr repeat(5, minmax(56px, auto));
+            font-size: 13px;
+        }
+
+        .hit-row {
+            grid-template-columns: 1fr 72px 72px 72px;
+            font-size: 13px;
+        }
+
+        .empty {
+            padding: 28px 12px;
+            color: #bae6fd;
+            text-align: center;
+        }
+
+        @media (max-width: 920px) {
+            .layout {
+                grid-template-columns: 1fr;
+            }
+
+            .summary {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .player-row,
+            .hit-row {
+                grid-template-columns: 44px 1fr 70px;
+            }
+
+            .player-row span:nth-child(n+4),
+            .hit-row span:nth-child(n+4) {
+                display: none;
+            }
+        }
+    </style>
+</head>
+<body>
+<main class="shell">
+    <header class="topbar">
+        <h1 id="pageTitle">房间历史</h1>
+        <div class="actions">
+            <a class="button secondary" href="lobby.html">返回大厅</a>
+            <a class="button secondary" href="room.html">默认房间</a>
+            <a class="button secondary" href="admin.html" target="_blank">后台</a>
+            <button id="refreshBtn">刷新</button>
+        </div>
+    </header>
+
+    <section class="filters panel">
+        <input id="roomIdInput" maxlength="32" placeholder="房间 ID，留空看全部">
+        <button id="applyRoomBtn">查看</button>
+        <button id="allRoomsBtn" class="secondary">全部房间</button>
+    </section>
+
+    <p id="status" class="status"></p>
+
+    <section class="layout">
+        <div id="matchList" class="match-list panel"></div>
+        <div id="matchDetail" class="detail panel"></div>
+    </section>
+</main>
+
+<script>
+(function () {
+    var DEFAULT_ROOM_ID = "main";
+    var selectedMatchId = "";
+
+    function $(id) {
+        return document.getElementById(id);
+    }
+
+    function normalizeRoomId(value) {
+        var text = String(value || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 32);
+        return text;
+    }
+
+    function getRoomIdFromLocation() {
+        var params = new URLSearchParams(window.location.search || "");
+        return normalizeRoomId(params.get("roomId") || params.get("room") || "");
+    }
+
+    function formatDateTime(value) {
+        var date = new Date(Number(value) || value || Date.now());
+        if (Number.isNaN(date.getTime())) {
+            return "-";
+        }
+        var month = date.getMonth() + 1;
+        var day = date.getDate();
+        var hour = date.getHours();
+        var minute = date.getMinutes();
+        return month + "/" + day + " " + (hour < 10 ? "0" + hour : hour) + ":" + (minute < 10 ? "0" + minute : minute);
+    }
+
+    function formatDuration(ms) {
+        var seconds = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+        var minutes = Math.floor(seconds / 60);
+        return minutes + "分" + (seconds % 60) + "秒";
+    }
+
+    function requestJson(url) {
+        return fetch(url).then(function (response) {
+            return response.json().then(function (data) {
+                if (!response.ok || data.ok === false) {
+                    throw new Error(data.message || ("请求失败 " + response.status));
+                }
+                return data;
+            });
+        });
+    }
+
+    function setStatus(text) {
+        $("status").textContent = text || "";
+    }
+
+    function currentRoomId() {
+        return normalizeRoomId($("roomIdInput").value);
+    }
+
+    function syncUrl(roomId) {
+        var url = roomId ? ("room-history.html?roomId=" + encodeURIComponent(roomId)) : "room-history.html";
+        history.replaceState(null, "", url);
+    }
+
+    function renderMatches(matches) {
+        var list = $("matchList");
+        list.textContent = "";
+        if (!matches.length) {
+            list.innerHTML = '<div class="empty">暂无战绩</div>';
+            return;
+        }
+        matches.forEach(function (match) {
+            var row = document.createElement("div");
+            row.className = "match-row" + (match.id === selectedMatchId ? " selected" : "");
+            row.onclick = function () {
+                loadMatchDetail(match.id);
+            };
+
+            var main = document.createElement("div");
+            var title = document.createElement("strong");
+            title.textContent = match.roomName + " / 第 " + match.roundNo + " 局";
+            main.appendChild(title);
+            var meta = document.createElement("span");
+            meta.className = "muted";
+            meta.textContent = formatDateTime(match.finishedAt) + " / " + (match.reason || "已结算");
+            main.appendChild(meta);
+            row.appendChild(main);
+
+            var score = document.createElement("span");
+            score.className = "score";
+            score.textContent = match.winnerName ? ("胜 " + match.winnerName) : "无赢家";
+            row.appendChild(score);
+            list.appendChild(row);
+        });
+    }
+
+    function renderDetail(detail) {
+        var box = $("matchDetail");
+        box.textContent = "";
+        if (!detail || !detail.match) {
+            box.innerHTML = '<div class="empty">选择一局查看详情</div>';
+            return;
+        }
+        var match = detail.match;
+        var summary = document.createElement("div");
+        summary.className = "summary";
+        [
+            ["房间", match.roomName],
+            ["局号", "#" + match.roundNo],
+            ["用时", formatDuration(match.durationMs)],
+            ["赢家", match.winnerName || "-"]
+        ].forEach(function (item) {
+            var stat = document.createElement("div");
+            stat.className = "stat";
+            stat.textContent = item[0];
+            var value = document.createElement("b");
+            value.textContent = item[1];
+            stat.appendChild(value);
+            summary.appendChild(stat);
+        });
+        box.appendChild(summary);
+
+        var rows = document.createElement("div");
+        var header = document.createElement("div");
+        header.className = "player-row muted";
+        ["排名", "玩家", "分数", "开炮", "命中", "消耗", "收益"].forEach(function (text) {
+            var cell = document.createElement("span");
+            cell.textContent = text;
+            header.appendChild(cell);
+        });
+        rows.appendChild(header);
+
+        if (!detail.players || !detail.players.length) {
+            var empty = document.createElement("div");
+            empty.className = "empty";
+            empty.textContent = "本局没有玩家数据";
+            rows.appendChild(empty);
+        } else {
+            detail.players.forEach(function (player) {
+                var row = document.createElement("div");
+                row.className = "player-row";
+                [
+                    "#" + player.rank,
+                    player.displayName + (player.username ? " / " + player.username : ""),
+                    player.score + "分",
+                    player.shots,
+                    player.hits,
+                    player.spent,
+                    (player.net >= 0 ? "+" : "") + player.net
+                ].forEach(function (text, index) {
+                    var cell = document.createElement(index === 1 ? "strong" : "span");
+                    cell.textContent = text;
+                    row.appendChild(cell);
+                });
+                rows.appendChild(row);
+            });
+        }
+        box.appendChild(rows);
+
+        var hitRows = document.createElement("div");
+        var hitHeader = document.createElement("div");
+        hitHeader.className = "hit-row muted";
+        ["命中玩家", "鱼种", "奖励", "炮台"].forEach(function (text) {
+            var cell = document.createElement("span");
+            cell.textContent = text;
+            hitHeader.appendChild(cell);
+        });
+        hitRows.appendChild(hitHeader);
+        if (!detail.hits || !detail.hits.length) {
+            var hitEmpty = document.createElement("div");
+            hitEmpty.className = "empty";
+            hitEmpty.textContent = "本局暂无命中明细";
+            hitRows.appendChild(hitEmpty);
+        } else {
+            detail.hits.forEach(function (hit) {
+                var row = document.createElement("div");
+                row.className = "hit-row";
+                [
+                    hit.displayName + (hit.username ? " / " + hit.username : ""),
+                    "鱼" + hit.fishType + " / " + hit.fishScore + "分",
+                    "+" + hit.reward,
+                    hit.cannonLevel + "级"
+                ].forEach(function (text, index) {
+                    var cell = document.createElement(index === 0 ? "strong" : "span");
+                    cell.textContent = text;
+                    row.appendChild(cell);
+                });
+                hitRows.appendChild(row);
+            });
+        }
+        box.appendChild(hitRows);
+    }
+
+    function loadMatchDetail(matchId) {
+        selectedMatchId = matchId;
+        setStatus("读取战绩详情");
+        return requestJson("/api/match?id=" + encodeURIComponent(matchId))
+            .then(function (data) {
+                renderDetail(data.detail);
+                setStatus("战绩详情已加载");
+                return loadMatches(false);
+            })
+            .catch(function (error) {
+                setStatus(error.message || "战绩详情读取失败");
+            });
+    }
+
+    function loadMatches(clearDetail) {
+        var roomId = currentRoomId();
+        var query = "?limit=80" + (roomId ? ("&roomId=" + encodeURIComponent(roomId)) : "");
+        $("pageTitle").textContent = roomId ? ("房间历史 / " + roomId) : "房间历史 / 全部";
+        setStatus("读取历史战绩");
+        return requestJson("/api/matches" + query)
+            .then(function (data) {
+                var matches = data.items || [];
+                if (clearDetail !== false) {
+                    selectedMatchId = matches[0] ? matches[0].id : "";
+                    if (selectedMatchId) {
+                        loadMatchDetail(selectedMatchId);
+                    } else {
+                        renderDetail(null);
+                    }
+                }
+                renderMatches(matches);
+                setStatus("已读取 " + matches.length + " 局战绩");
+                syncUrl(roomId);
+            })
+            .catch(function (error) {
+                setStatus(error.message || "历史战绩读取失败");
+            });
+    }
+
+    $("applyRoomBtn").onclick = function () {
+        loadMatches(true);
+    };
+    $("allRoomsBtn").onclick = function () {
+        $("roomIdInput").value = "";
+        loadMatches(true);
+    };
+    $("refreshBtn").onclick = function () {
+        loadMatches(true);
+    };
+    $("roomIdInput").onkeydown = function (event) {
+        if (event.key === "Enter") {
+            loadMatches(true);
+        }
+    };
+
+    var initialRoomId = getRoomIdFromLocation();
+    $("roomIdInput").value = initialRoomId || "";
+    loadMatches(true);
+})();
+</script>
+</body>
+</html>
