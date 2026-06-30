@@ -687,3 +687,24 @@ Original prompt: 改为二开最快能跑的 HTML5 版 sherryvs/fishJoy。Canvas
 1. 给宝箱鱼做专属贴图/开箱飞卡动画，让击破后强化卡从鱼身爆出飞到三选一面板。
 2. 做皮肤专属弹道形状和命中粒子，强化多人抢同一目标时“谁在输出”的辨识度。
 3. 做局内事件节奏面板：本局已出现几次宝箱、下次事件预计窗口、谁抢到过宝箱。
+## 2026-06-30 性能节奏优化与人机陪玩
+
+- 已把服务端仿真 tick 从 40ms 调整为 33ms，同时新增 `SNAPSHOT_MS=100`，让物理更新更顺、WebSocket 全量快照不再每 tick 广播，减少前端 JSON/DOM 压力。
+- 已提高基础手感速度：默认鱼速倍率改为 `1.35`、默认炮弹速度倍率改为 `1.8`；同时基础鱼速/炮弹速度公式上调，所以旧数据库里仍是 `1.0` 倍率时也会明显比原版快。后台仍可继续设置鱼速和炮弹速度。
+- `RoomClient.applyState()` 已给账号面板、座位、排行榜、结算、肉鸽 HUD/选择面板做 200ms 节流，HUD/房间时间仍即时更新；HTTP 兜底轮询从 100ms 调整到 160ms。
+- 已新增同屏人机陪玩：房主可在房间页点击“加人机 / 移人机”，AI 会占真实炮台位、显示 AI 标签、自动瞄准同一批鱼并发射所有玩家都能看见的子弹；真人进房时若座位被 AI 占满，会自动移除一个 AI 腾位。
+- 后台新增人机配置：`botShotIntervalMs`、`botAccuracy`、`botCannonLevel`、`botInitialCoins`，支持全局配置和房间配置覆盖；AI 初始金币只存在房间内，不写入账号钱包。
+- 修复只有 AI 在线的房间无法归档的问题：后台归档判断只看真人在线，避免 bot 房间清不掉。
+- 验证通过：`node --check server.js`、`node --check js/RoomClient.js`、`node --check js/GameConfig.js`、`admin.html/room.html` 内联脚本检查、房间 API 加/移人机、AI 自动开炮、Playwright 真实页面截图。最新服务运行在 `http://127.0.0.1:8090/`，PID `16128`。
+- Playwright 截图：`C:\Users\27323\OneDrive\Desktop\项目\捕鱼\fishJoy-html5\output\pw-bot-ok\shot-0.png`；状态文件：`C:\Users\27323\OneDrive\Desktop\项目\捕鱼\fishJoy-html5\output\pw-bot-ok\state-0.json`。
+- 本轮临时房间 `botperf_*`、`pwbot*` 已归档；历史测试房仍按原项目状态保留。
+## 2026-06-30 更新：卡顿与肉鸽翻牌频率二次优化
+- 已降低肉鸽默认节奏：升级基础经验改为 `18`，每级递增 `10`，普通掉箱基础概率改为 `0.035`，翻牌个人冷却 `26000ms`，普通宝箱个人冷却 `22000ms`。
+- 后台“同房服务与 Boss”配置区新增肉鸽节奏字段：`rogueLevelBaseXp`、`rogueLevelXpStep`、`rogueChestChance`、`rogueChoiceCooldownMs`、`rogueChestCooldownMs`，后续可直接调翻牌频率。
+- 服务端事件瘦身：房间事件总量封顶 `100`，快照只下发最近 `60` 条；肉鸽普通事件 TTL 缩短，`boss_hit` / `rogue_elite_hit` 命中事件增加 `160ms` 广播节流。
+- 前端性能降噪：Canvas 渲染限制到约 `40fps`；远端/AI 子弹音效和远端命中音效限流；普通远端捕鱼不再触发爆分流、强震动和大量浮字；自己的命中反馈和 Boss/共享宝箱击杀反馈保留。
+- 人机陪玩增加运行时保护下限：即使旧配置里还存着较高频率，实际开炮间隔最低按 `1100ms`，准度最高按 `0.65`，避免 AI 把事件流打爆。
+- 验证通过：`node --check server.js`、`node --check js/RoomClient.js`、`node --check js/GameConfig.js`、`admin.html/room.html` 内联脚本检查。
+- API 压测：临时房间 `perfrogue_1782800697073`，2 个 AI 跑 18 秒，快照事件数 `6`，AI 分别停留在 `rogueLevel=1`、XP `8/18` 与 `9/18`，未再出现肉鸽等级暴涨。
+- Playwright 真页面验证通过：截图 `C:\Users\27323\OneDrive\Desktop\项目\捕鱼\fishJoy-html5\output\pw-perf-rogue\shot-0.png`，状态 `output\pw-perf-rogue\state-0.json`；画面非空，玩家/AI 炮台可见，WS 正常。
+- 注意：当前后台归档接口需要管理员登录，本轮临时验证房间未强制归档；如大厅里看到 `perfrogue_*` / `pwperf_*` 测试房，可用管理员后台清理。

@@ -9,7 +9,8 @@ const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 8090);
 const WIDTH = 800;
 const HEIGHT = 600;
-const TICK_MS = 40;
+const TICK_MS = 33;
+const SNAPSHOT_MS = 100;
 const MAX_FISH = 42;
 const MAX_BULLETS = 120;
 const PLAYER_TIMEOUT_MS = 20000;
@@ -62,6 +63,8 @@ const MAX_BOSS_FISH = 1;
 const DEFAULT_BOSS_INITIAL_DELAY_MS = Number(process.env.BOSS_INITIAL_DELAY_MS || 12000);
 const DEFAULT_BOSS_SPAWN_INTERVAL_MS = Number(process.env.BOSS_SPAWN_INTERVAL_MS || 45000);
 const DEFAULT_BOSS_SPAWN_CHANCE = Math.max(0, Math.min(1, Number(process.env.BOSS_SPAWN_CHANCE || 0.45)));
+const BOT_NAMES = ["AI-小蓝", "AI-阿潮", "AI-浪花", "AI-夜航", "AI-珍珠", "AI-海星"];
+const BOT_SKINS = ["neon", "gold", "coral", "violet", "catchfish_royal", "classic"];
 
 const SEATS = [
     { x: 431, y: 570, labelX: 431, labelY: 535, color: "#38bdf8", name: "下方" },
@@ -71,12 +74,12 @@ const SEATS = [
 ];
 const MAX_PLAYERS = SEATS.length;
 
-const CONFIG = {
+const DEFAULT_SERVER_CONFIG = {
     fishSpawnChance: 0.1,
-    fishSpeedMultiplier: 1,
+    fishSpeedMultiplier: 1.35,
     fishScoreMultiplier: 1,
     hitRadiusMultiplier: 1,
-    bulletSpeedMultiplier: 1,
+    bulletSpeedMultiplier: 1.8,
     initialCoins: 1000,
     shotCostMultiplier: 1,
     coinRewardMultiplier: 1,
@@ -101,11 +104,22 @@ const CONFIG = {
     timedTideFishCount: 10,
     timedTideWarningMs: 1400,
     rogueEventEnabled: 1,
-    rogueEventIntervalMs: 35000,
-    rogueEventChance: 0.55,
-    rogueEventHp: 4,
-    rogueEventRewardMultiplier: 1.35
+    rogueEventIntervalMs: 75000,
+    rogueEventChance: 0.32,
+    rogueEventHp: 5,
+    rogueEventRewardMultiplier: 1.35,
+    rogueLevelBaseXp: 18,
+    rogueLevelXpStep: 10,
+    rogueChestChance: 0.035,
+    rogueChoiceCooldownMs: 26000,
+    rogueChestCooldownMs: 22000,
+    botShotIntervalMs: 1250,
+    botAccuracy: 0.55,
+    botCannonLevel: 3,
+    botInitialCoins: 50000
 };
+
+const CONFIG = Object.assign({}, DEFAULT_SERVER_CONFIG);
 
 const CONFIG_SCHEMA = {
     fishSpawnChance: { min: 0.01, max: 0.8, integer: false },
@@ -140,7 +154,16 @@ const CONFIG_SCHEMA = {
     rogueEventIntervalMs: { min: 8000, max: 600000, integer: true },
     rogueEventChance: { min: 0, max: 1, integer: false },
     rogueEventHp: { min: 1, max: 30, integer: true },
-    rogueEventRewardMultiplier: { min: 0, max: 20, integer: false }
+    rogueEventRewardMultiplier: { min: 0, max: 20, integer: false },
+    rogueLevelBaseXp: { min: 4, max: 999, integer: true },
+    rogueLevelXpStep: { min: 0, max: 999, integer: true },
+    rogueChestChance: { min: 0, max: 1, integer: false },
+    rogueChoiceCooldownMs: { min: 0, max: 300000, integer: true },
+    rogueChestCooldownMs: { min: 0, max: 300000, integer: true },
+    botShotIntervalMs: { min: 350, max: 5000, integer: true },
+    botAccuracy: { min: 0, max: 1, integer: false },
+    botCannonLevel: { min: 1, max: 7, integer: true },
+    botInitialCoins: { min: 0, max: 9999999, integer: true }
 };
 
 const DEFAULT_SKINS = [
@@ -224,9 +247,15 @@ const ROGUE_BUFFS = [
 ];
 
 const ROGUE_BUFF_BY_ID = new Map(ROGUE_BUFFS.map((buff) => [buff.id, buff]));
-const ROGUE_BASE_LEVEL_XP = 6;
+const ROGUE_BASE_LEVEL_XP = 18;
+const ROGUE_LEVEL_XP_STEP = 10;
 const ROGUE_CHOICE_TTL_MS = 45000;
-const ROGUE_BASE_CHEST_CHANCE = 0.12;
+const ROGUE_BASE_CHEST_CHANCE = 0.035;
+const ROGUE_CHOICE_COOLDOWN_MS = 26000;
+const ROGUE_CHEST_COOLDOWN_MS = 22000;
+const MAX_EVENT_LOG = 100;
+const MAX_SNAPSHOT_EVENTS = 60;
+const HIT_EVENT_THROTTLE_MS = 160;
 
 const DAILY_TASKS = [
     {
@@ -358,6 +387,7 @@ function createRoomState(roomId, name) {
         fish: [],
         bullets: [],
         events: [],
+        botSerial: 0,
         configOverrides: {},
         bossNextSpawnAt: now + CONFIG.bossInitialDelayMs,
         bossSpawnCount: 0,
@@ -513,7 +543,12 @@ function getFishReward(score, config) {
 
 function getBulletSpeed(level, config) {
     const effectiveConfig = config || CONFIG;
-    return clampLevel(level, effectiveConfig) * 3.5 * effectiveConfig.bulletSpeedMultiplier;
+    return clampLevel(level, effectiveConfig) * 5.2 * effectiveConfig.bulletSpeedMultiplier;
+}
+
+function getFishTravelSpeed(config, multiplier = 1) {
+    const effectiveConfig = config || CONFIG;
+    return Math.max(0.25, effectiveConfig.fishSpeedMultiplier * 1.5 * multiplier);
 }
 
 function normalizeName(name) {
@@ -3263,11 +3298,21 @@ function defaultSeatRotate(seatIndex) {
     return seatIndex === 1 ? 180 : 0;
 }
 
+function isBotPlayer(player) {
+    return !!player && player.isBot === true;
+}
+
 function isPlayerOnline(player, now = Date.now()) {
+    if (isBotPlayer(player)) {
+        return true;
+    }
     return !!player && !player.disconnectedAt && now - player.lastSeen <= PLAYER_TIMEOUT_MS;
 }
 
 function isPlayerRetained(player, now = Date.now()) {
+    if (isBotPlayer(player)) {
+        return true;
+    }
     return !!player && now - player.lastSeen <= RECONNECT_GRACE_MS;
 }
 
@@ -3295,6 +3340,10 @@ function assignSpectator(player, message) {
     player.message = message || "房间炮台已满，正在观战";
 }
 
+function getRoomBots(roomState) {
+    return Array.from(roomState.players.values()).filter(isBotPlayer);
+}
+
 function getFreeSeat(roomState, currentPlayerId) {
     const now = Date.now();
     const used = new Set();
@@ -3309,6 +3358,105 @@ function getFreeSeat(roomState, currentPlayerId) {
         }
     }
     return -1;
+}
+
+function getBotShotIntervalMs(config) {
+    const value = Number(config && config.botShotIntervalMs);
+    return Math.max(1100, Math.round(Number.isFinite(value) ? value : DEFAULT_SERVER_CONFIG.botShotIntervalMs));
+}
+
+function getBotAccuracy(config) {
+    const value = Number(config && config.botAccuracy);
+    return Math.max(0, Math.min(0.65, Number.isFinite(value) ? value : DEFAULT_SERVER_CONFIG.botAccuracy));
+}
+
+function makeBotPlayer(roomState, seatIndex, config) {
+    const now = Date.now();
+    const serial = (roomState.botSerial || 0) + 1;
+    roomState.botSerial = serial;
+    const name = BOT_NAMES[(serial - 1) % BOT_NAMES.length];
+    const skinId = BOT_SKINS[(serial - 1) % BOT_SKINS.length];
+    const skin = getSkinById(skinId, { includeDisabled: true }) || getSkinById("classic", { includeDisabled: true });
+    const level = clampLevel(config.botCannonLevel || config.initialCannonLevel || 1, config);
+    return {
+        id: makeId("bot"),
+        userId: null,
+        username: null,
+        name,
+        isBot: true,
+        botProfile: {
+            serial,
+            accuracy: getBotAccuracy(config),
+            shotIntervalMs: getBotShotIntervalMs(config)
+        },
+        botNextShotAt: now + rnd(350, 1100),
+        botNextBuffAt: now + rnd(600, 1600),
+        skinId: skinId,
+        skin: makeSkinPayload(skin),
+        seatIndex,
+        role: "player",
+        coins: Math.max(0, Math.round(Number(config.botInitialCoins) || 0)),
+        score: 0,
+        shots: 0,
+        hits: 0,
+        spent: 0,
+        earned: 0,
+        cannonLevel: level,
+        rotate: defaultSeatRotate(seatIndex),
+        message: "AI 陪玩已就位",
+        joinedAt: now,
+        lastSeen: now,
+        disconnectedAt: null,
+        recoilUntil: 0
+    };
+}
+
+function addBotToRoom(roomState) {
+    cleanupPlayers(roomState);
+    const config = getRoomConfig(roomState);
+    const seatIndex = getFreeSeat(roomState, null);
+    if (seatIndex < 0) {
+        return { ok: false, message: "没有空炮台，先移除一个玩家或人机。" };
+    }
+    const bot = makeBotPlayer(roomState, seatIndex, config);
+    roomState.players.set(bot.id, bot);
+    roomState.lastActiveAt = Date.now();
+    ensureRoomHost(roomState);
+    roomState.events.push({
+        id: makeId("bot_join"),
+        type: "bot_join",
+        at: Date.now(),
+        x: SEATS[seatIndex].x,
+        y: SEATS[seatIndex].y,
+        playerId: bot.id,
+        playerName: bot.name,
+        message: bot.name + " 加入陪玩"
+    });
+    return { ok: true, message: bot.name + " 已加入炮台", bot };
+}
+
+function removeRoomBot(roomState, reason) {
+    const bot = getRoomBots(roomState)
+        .sort((a, b) => b.joinedAt - a.joinedAt)[0];
+    if (!bot) {
+        return null;
+    }
+    const seat = SEATS[bot.seatIndex] || { x: WIDTH / 2, y: HEIGHT / 2 };
+    roomState.players.delete(bot.id);
+    roomState.bullets = roomState.bullets.filter((bullet) => bullet.ownerId !== bot.id);
+    roomState.lastActiveAt = Date.now();
+    ensureRoomHost(roomState);
+    roomState.events.push({
+        id: makeId("bot_leave"),
+        type: "bot_leave",
+        at: Date.now(),
+        x: seat.x,
+        y: seat.y,
+        playerId: bot.id,
+        playerName: bot.name,
+        message: reason || (bot.name + " 已离开")
+    });
+    return bot;
 }
 
 function isSeatTaken(roomState, seatIndex, currentPlayerId) {
@@ -3338,6 +3486,11 @@ function promoteWaitingSpectators(roomState) {
 function cleanupPlayers(roomState) {
     const now = Date.now();
     for (const [id, player] of roomState.players.entries()) {
+        if (isBotPlayer(player)) {
+            player.lastSeen = now;
+            player.disconnectedAt = null;
+            continue;
+        }
         if (now - player.lastSeen > RECONNECT_GRACE_MS) {
             persistPlayerCoins(player);
             roomState.players.delete(id);
@@ -3374,17 +3527,18 @@ function getSnapshotPlayers(roomState, now = Date.now()) {
 
 function chooseHostPlayer(roomState) {
     const activePlayers = getActivePlayers(roomState);
-    if (!activePlayers.length) {
+    const activeHumans = activePlayers.filter((player) => !isBotPlayer(player));
+    if (!activeHumans.length) {
         return null;
     }
-    const currentHost = activePlayers.find((player) => player.id === roomState.room.hostId);
+    const currentHost = activeHumans.find((player) => player.id === roomState.room.hostId);
     if (currentHost) {
         return currentHost;
     }
-    const loggedIn = activePlayers
+    const loggedIn = activeHumans
         .filter((player) => player.userId)
         .sort((a, b) => a.joinedAt - b.joinedAt)[0];
-    return loggedIn || activePlayers.sort((a, b) => a.joinedAt - b.joinedAt)[0];
+    return loggedIn || activeHumans.sort((a, b) => a.joinedAt - b.joinedAt)[0];
 }
 
 function ensureRoomHost(roomState) {
@@ -3451,6 +3605,8 @@ function resetPlayerRound(player) {
     player.rogueBuffs = [];
     player.roguePendingChoice = null;
     player.rogueChestCount = 0;
+    player.rogueNextChoiceAt = 0;
+    player.rogueNextChestAt = 0;
     player.message = "新一局开始";
     player.recoilUntil = 0;
 }
@@ -3468,8 +3624,28 @@ function ensurePlayerRoundStats(player) {
     ensurePlayerRogueState(player);
 }
 
-function getNextRogueXp(level) {
-    return ROGUE_BASE_LEVEL_XP + Math.max(0, Math.round(Number(level) || 1) - 1) * 3;
+function getRogueLevelBaseXp(config) {
+    const value = Number(config && config.rogueLevelBaseXp);
+    return Math.max(1, Math.round(Number.isFinite(value) ? value : ROGUE_BASE_LEVEL_XP));
+}
+
+function getRogueLevelXpStep(config) {
+    const value = Number(config && config.rogueLevelXpStep);
+    return Math.max(0, Math.round(Number.isFinite(value) ? value : ROGUE_LEVEL_XP_STEP));
+}
+
+function getRogueChoiceCooldownMs(config) {
+    const value = Number(config && config.rogueChoiceCooldownMs);
+    return Math.max(0, Math.round(Number.isFinite(value) ? value : ROGUE_CHOICE_COOLDOWN_MS));
+}
+
+function getRogueChestCooldownMs(config) {
+    const value = Number(config && config.rogueChestCooldownMs);
+    return Math.max(0, Math.round(Number.isFinite(value) ? value : ROGUE_CHEST_COOLDOWN_MS));
+}
+
+function getNextRogueXp(level, config) {
+    return getRogueLevelBaseXp(config) + Math.max(0, Math.round(Number(level) || 1) - 1) * getRogueLevelXpStep(config);
 }
 
 function cloneRogueBuffOption(buff) {
@@ -3494,6 +3670,8 @@ function ensurePlayerRogueState(player) {
         ? player.roguePendingChoice
         : null;
     player.rogueChestCount = Math.max(0, Math.round(Number(player.rogueChestCount) || 0));
+    player.rogueNextChoiceAt = Math.max(0, Math.round(Number(player.rogueNextChoiceAt) || 0));
+    player.rogueNextChestAt = Math.max(0, Math.round(Number(player.rogueNextChestAt) || 0));
     return player;
 }
 
@@ -3579,16 +3757,18 @@ function makeRogueChoicePayload(choice) {
     };
 }
 
-function makeRoguePayload(player, includeChoice) {
+function makeRoguePayload(player, includeChoice, config) {
     ensurePlayerRogueState(player);
     cleanupExpiredRogueChoice(player, Date.now());
     return {
         level: player.rogueLevel,
         xp: player.rogueXp,
-        nextXp: getNextRogueXp(player.rogueLevel),
+        nextXp: getNextRogueXp(player.rogueLevel, config),
         buffs: summarizeRogueBuffs(player),
         pendingChoice: includeChoice ? makeRogueChoicePayload(player.roguePendingChoice) : null,
-        chestCount: player.rogueChestCount
+        chestCount: player.rogueChestCount,
+        nextChoiceAt: player.rogueNextChoiceAt,
+        nextChestAt: player.rogueNextChestAt
     };
 }
 
@@ -3618,6 +3798,56 @@ function getPlayerBulletDamage(bullet, player) {
 function getPlayerSeatPoint(player) {
     const seat = player && player.seatIndex >= 0 ? SEATS[player.seatIndex] : null;
     return seat || { x: WIDTH / 2, y: HEIGHT - 42 };
+}
+
+function firePlayerBullet(roomState, player, level, rotate, options = {}) {
+    if (!roomState || !player || player.seatIndex < 0) {
+        return { ok: false, message: "没有可用炮台" };
+    }
+    const config = getRoomConfig(roomState);
+    const finalLevel = clampLevel(level || player.cannonLevel, config);
+    const cost = getPlayerShotCost(finalLevel, config, player);
+    if (player.coins < cost) {
+        return { ok: false, message: "金币不足", cost };
+    }
+    const seat = SEATS[player.seatIndex];
+    const shotAt = Number(options.at) || Date.now();
+    player.cannonLevel = finalLevel;
+    player.rotate = clampNumber(rotate, -360, 360, player.rotate);
+    player.coins -= cost;
+    player.spent += cost;
+    player.shots += 1;
+    player.message = (options.messagePrefix || "开炮") + " -" + cost;
+    player.recoilUntil = shotAt + 220;
+    persistPlayerCoins(player);
+    recordWalletTransaction({
+        userId: player.userId,
+        type: "shot",
+        amount: -cost,
+        balanceAfter: player.coins,
+        roomId: roomState.id,
+        roomName: roomState.name,
+        roundNo: roomState.room.roundNo,
+        matchId: roomState.room.matchId,
+        cannonLevel: finalLevel,
+        note: options.note || "开炮扣费",
+        createdAt: shotAt
+    });
+    roomState.bullets.push({
+        id: makeId("bullet"),
+        ownerId: player.id,
+        type: finalLevel,
+        x: seat.x,
+        y: seat.y,
+        rotate: player.rotate,
+        speed: getPlayerBulletSpeed(finalLevel, config, player),
+        createdAt: shotAt
+    });
+    if (roomState.bullets.length > MAX_BULLETS) {
+        roomState.bullets.splice(0, roomState.bullets.length - MAX_BULLETS);
+    }
+    roomState.lastActiveAt = shotAt;
+    return { ok: true, cost, level: finalLevel };
 }
 
 function makePlayerSkinEventFields(player) {
@@ -3700,6 +3930,10 @@ function offerRogueChoice(roomState, player, trigger, options = {}) {
     if (!roomState || !player || player.roguePendingChoice) {
         return null;
     }
+    const config = getRoomConfig(roomState);
+    if (!options.ignoreCooldown && at < (Number(player.rogueNextChoiceAt) || 0)) {
+        return null;
+    }
     const choices = buildRogueBuffOptions(player);
     if (!choices.length) {
         return null;
@@ -3725,7 +3959,37 @@ function offerRogueChoice(roomState, player, trigger, options = {}) {
         trigger: choice.trigger,
         message: (choice.trigger === "chest" || choice.trigger === "event_chest") ? "宝箱掉落，选择强化" : "升级，选择强化"
     }, makePlayerSkinEventFields(player)));
+    player.rogueNextChoiceAt = at + getRogueChoiceCooldownMs(config);
     return choice;
+}
+
+function tryOfferRogueLevelChoice(roomState, player, at, point) {
+    ensurePlayerRogueState(player);
+    if (!roomState || !player || player.roguePendingChoice) {
+        return false;
+    }
+    const config = getRoomConfig(roomState);
+    if (at < (Number(player.rogueNextChoiceAt) || 0)) {
+        return false;
+    }
+    const nextXp = getNextRogueXp(player.rogueLevel, config);
+    if (player.rogueXp < nextXp) {
+        return false;
+    }
+    player.rogueXp -= nextXp;
+    player.rogueLevel += 1;
+    const choice = offerRogueChoice(roomState, player, "level", {
+        at,
+        x: point && point.x,
+        y: point && point.y,
+        ignoreCooldown: true
+    });
+    if (!choice) {
+        player.rogueLevel -= 1;
+        player.rogueXp += nextXp;
+        return false;
+    }
+    return true;
 }
 
 function addRogueXp(roomState, player, fish, at) {
@@ -3736,17 +4000,9 @@ function addRogueXp(roomState, player, fish, at) {
     cleanupExpiredRogueChoice(player, at);
     const boss = isBossFish(fish);
     const score = Math.max(0, Math.round(Number(fish && fish.score) || 0));
-    const tide = String(fish && fish.rarity || "").indexOf("tide") >= 0;
-    const xp = boss ? 4 : (score >= 180 ? 3 : (score >= 100 || tide ? 2 : 1));
+    const xp = boss ? 3 : (score >= 180 ? 2 : 1);
     player.rogueXp += xp;
-    if (!player.roguePendingChoice) {
-        const nextXp = getNextRogueXp(player.rogueLevel);
-        if (player.rogueXp >= nextXp) {
-            player.rogueXp -= nextXp;
-            player.rogueLevel += 1;
-            offerRogueChoice(roomState, player, "level", { at, x: fish.x, y: fish.y });
-        }
-    }
+    tryOfferRogueLevelChoice(roomState, player, at, { x: fish.x, y: fish.y });
     return xp;
 }
 
@@ -3759,18 +4015,24 @@ function maybeDropRogueChest(roomState, player, fish, reward, at) {
     if (player.roguePendingChoice) {
         return false;
     }
+    const config = getRoomConfig(roomState);
+    if (at < (Number(player.rogueNextChestAt) || 0) || at < (Number(player.rogueNextChoiceAt) || 0)) {
+        return false;
+    }
     const boss = isBossFish(fish);
     const score = Math.max(0, Math.round(Number(fish && fish.score) || 0));
     const tide = String(fish && fish.rarity || "").indexOf("tide") >= 0;
     const highValue = score >= 100 || Math.max(0, Math.round(Number(reward) || 0)) >= 140;
-    let chance = highValue ? ROGUE_BASE_CHEST_CHANCE : ROGUE_BASE_CHEST_CHANCE * 0.35;
+    const configuredChestChance = Number(config.rogueChestChance);
+    const baseChance = Math.max(0, Math.min(1, Number.isFinite(configuredChestChance) ? configuredChestChance : ROGUE_BASE_CHEST_CHANCE));
+    let chance = highValue ? baseChance : baseChance * 0.22;
     if (boss) {
-        chance *= 2.4;
+        chance *= 1.45;
     } else if (tide) {
-        chance *= 1.35;
+        chance *= 0.85;
     }
     chance *= getPlayerRogueEffects(player).chestChanceMultiplier;
-    chance = Math.max(0, Math.min(0.72, chance));
+    chance = Math.max(0, Math.min(0.18, chance));
     if (Math.random() > chance) {
         return false;
     }
@@ -3787,7 +4049,8 @@ function maybeDropRogueChest(roomState, player, fish, reward, at) {
         reward,
         message: (player.name || "玩家") + " 掉落强化宝箱"
     }, makePlayerSkinEventFields(player)));
-    offerRogueChoice(roomState, player, "chest", { at, x: fish.x, y: fish.y });
+    player.rogueNextChestAt = at + getRogueChestCooldownMs(config);
+    offerRogueChoice(roomState, player, "chest", { at, x: fish.x, y: fish.y, ignoreCooldown: true });
     return true;
 }
 
@@ -3836,11 +4099,7 @@ function applyRogueBuffChoice(roomState, player, payload) {
         stack: entry.stack,
         message: (player.name || "玩家") + " 获得强化 " + buff.name + (entry.stack > 1 ? " x" + entry.stack : "")
     }, makePlayerSkinEventFields(player)));
-    if (!player.roguePendingChoice && player.rogueXp >= getNextRogueXp(player.rogueLevel)) {
-        player.rogueXp -= getNextRogueXp(player.rogueLevel);
-        player.rogueLevel += 1;
-        offerRogueChoice(roomState, player, "level", { at: now, x: point.x, y: point.y });
-    }
+    tryOfferRogueLevelChoice(roomState, player, now, point);
     return { ok: true, message: player.message };
 }
 
@@ -3963,29 +4222,34 @@ function cleanupEvents(roomState) {
         if (event.type === "round") {
             return true;
         }
-        const majorBossEvent = [
-            "boss_kill",
-            "boss_drop",
-            "boss_mvp",
-            "boss_phase",
-            "boss_warning",
-            "boss_skill",
-            "boss_fish_tide",
-            "boss_spawn",
-            "timed_tide_warning",
-            "timed_fish_tide",
-            "task_complete",
-            "rogue_choice",
-            "rogue_buff",
-            "rogue_chest",
-            "rogue_event_warning",
-            "rogue_elite_spawn",
-            "rogue_elite_hit",
-            "rogue_elite_kill"
-        ].includes(event.type);
-        const ttl = majorBossEvent ? 12000 : 2500;
+        const ttlByType = {
+            boss_kill: 12000,
+            boss_drop: 9000,
+            boss_mvp: 9000,
+            boss_phase: 8000,
+            boss_warning: 6500,
+            boss_skill: 6500,
+            boss_fish_tide: 6500,
+            boss_spawn: 8000,
+            timed_tide_warning: 6500,
+            timed_fish_tide: 6500,
+            task_complete: 6500,
+            rogue_choice: 5000,
+            rogue_buff: 5000,
+            rogue_chest: 4500,
+            rogue_event_warning: 6500,
+            rogue_elite_spawn: 6500,
+            rogue_elite_hit: 1400,
+            rogue_elite_kill: 7500,
+            boss_hit: 1600,
+            hit: 1800
+        };
+        const ttl = ttlByType[event.type] || 2500;
         return event.at >= now - ttl;
     });
+    if (roomState.events.length > MAX_EVENT_LOG) {
+        roomState.events = roomState.events.slice(roomState.events.length - MAX_EVENT_LOG);
+    }
 }
 
 function joinRoom(payload) {
@@ -4015,7 +4279,11 @@ function joinRoom(payload) {
         return { status: 403, body: { ok: false, code: "ROOM_PASSWORD_REQUIRED", message: "房间需要口令，输入正确口令才能加入。" } };
     }
     if (!player) {
-        const seatIndex = getFreeSeat(roomState, id);
+        let seatIndex = getFreeSeat(roomState, id);
+        if (seatIndex < 0 && getRoomBots(roomState).length) {
+            removeRoomBot(roomState, "AI 陪玩让出炮台");
+            seatIndex = getFreeSeat(roomState, id);
+        }
         const asSpectator = seatIndex < 0;
         if (asSpectator && getSpectatorCount(roomState, now) >= MAX_SPECTATORS) {
             return { status: 409, body: { ok: false, message: "观战人数已满，请稍后再进。" } };
@@ -4129,6 +4397,25 @@ function handleAction(payload) {
         finishRound(roomState, "手动结算");
         return { status: 200, body: { ok: true, state: makeSnapshot(roomState, player.id) } };
     }
+    if (payload.type === "addBot") {
+        const denied = requireRoomHost(roomState, player);
+        if (denied) {
+            return denied;
+        }
+        const result = addBotToRoom(roomState);
+        player.message = result.message;
+        return { status: 200, body: { ok: result.ok, message: result.message, state: makeSnapshot(roomState, player.id) } };
+    }
+    if (payload.type === "removeBot") {
+        const denied = requireRoomHost(roomState, player);
+        if (denied) {
+            return denied;
+        }
+        const bot = removeRoomBot(roomState);
+        const message = bot ? (bot.name + " 已移除") : "当前没有人机可移除";
+        player.message = message;
+        return { status: 200, body: { ok: !!bot, message, state: makeSnapshot(roomState, player.id) } };
+    }
     if (payload.type === "setRoomPassword") {
         return updateRoomPassword(roomState, player, payload.password);
     }
@@ -4146,49 +4433,14 @@ function handleAction(payload) {
             player.message = "本局已结算，点新一局继续";
             return { status: 200, body: { ok: false, message: player.message, state: makeSnapshot(roomState, player.id) } };
         }
-        const level = clampLevel(payload.level || player.cannonLevel, config);
-        const cost = getPlayerShotCost(level, config, player);
-        if (player.coins < cost) {
-            player.message = "金币不足";
+        const result = firePlayerBullet(roomState, player, payload.level || player.cannonLevel, payload.rotate, {
+            messagePrefix: "开炮",
+            note: "开炮扣费"
+        });
+        if (!result.ok) {
+            player.message = result.message || "开炮失败";
             return { status: 200, body: { ok: false, message: player.message, state: makeSnapshot(roomState, player.id) } };
         }
-        const seat = SEATS[player.seatIndex];
-        player.cannonLevel = level;
-        player.rotate = clampNumber(payload.rotate, -360, 360, player.rotate);
-        player.coins -= cost;
-        player.spent += cost;
-        player.shots += 1;
-        player.message = "开炮 -" + cost;
-        const shotAt = Date.now();
-        player.recoilUntil = shotAt + 220;
-        persistPlayerCoins(player);
-        recordWalletTransaction({
-            userId: player.userId,
-            type: "shot",
-            amount: -cost,
-            balanceAfter: player.coins,
-            roomId: roomState.id,
-            roomName: roomState.name,
-            roundNo: roomState.room.roundNo,
-            matchId: roomState.room.matchId,
-            cannonLevel: level,
-            note: "开炮扣费",
-            createdAt: shotAt
-        });
-        roomState.bullets.push({
-            id: makeId("bullet"),
-            ownerId: player.id,
-            type: level,
-            x: seat.x,
-            y: seat.y,
-            rotate: player.rotate,
-            speed: getPlayerBulletSpeed(level, config, player),
-            createdAt: shotAt
-        });
-        if (roomState.bullets.length > MAX_BULLETS) {
-            roomState.bullets.splice(0, roomState.bullets.length - MAX_BULLETS);
-        }
-        roomState.lastActiveAt = Date.now();
         return { status: 200, body: { ok: true, state: makeSnapshot(roomState, player.id) } };
     }
     return { status: 400, body: { ok: false, message: "未知动作。" } };
@@ -4298,7 +4550,7 @@ function spawnRogueEliteFish(roomState, now = Date.now()) {
         hp,
         maxHp: hp,
         collR: size.collR * config.hitRadiusMultiplier * 1.12,
-        speed: Math.max(0.5, config.fishSpeedMultiplier * 0.78),
+        speed: Math.max(0.5, getFishTravelSpeed(config, 0.78)),
         createdAt: now,
         damageFlashUntil: 0,
         rewardMultiplier,
@@ -4361,7 +4613,7 @@ function spawnFishTideGroup(roomState, options = {}) {
             rotate,
             score,
             collR: size.collR * config.hitRadiusMultiplier,
-            speed: config.fishSpeedMultiplier * speedMultiplier,
+            speed: getFishTravelSpeed(config, speedMultiplier),
             createdAt: now
         };
         roomState.fish.push(fish);
@@ -4404,8 +4656,8 @@ function spawnBossFish(roomState) {
         hp,
         maxHp: hp,
         collR: size.collR * config.hitRadiusMultiplier,
-        speed: (size.speed || 0.4) * config.fishSpeedMultiplier,
-        baseSpeed: (size.speed || 0.4) * config.fishSpeedMultiplier,
+        speed: getFishTravelSpeed(config, size.speed || 0.4),
+        baseSpeed: getFishTravelSpeed(config, size.speed || 0.4),
         createdAt: now,
         damageFlashUntil: 0,
         damageBy: {},
@@ -4451,9 +4703,101 @@ function spawnFish(roomState) {
         rotate,
         score,
         collR: size.collR * config.hitRadiusMultiplier,
-        speed: config.fishSpeedMultiplier,
+        speed: getFishTravelSpeed(config, 1),
         createdAt: Date.now()
     });
+}
+
+function getBotAimRotate(player, target) {
+    const seat = getPlayerSeatPoint(player);
+    const cx = target.x - seat.x;
+    const cy = seat.y - target.y;
+    return 90 - Math.atan2(cy, cx) * 180 / Math.PI;
+}
+
+function getBotTargetScore(fish) {
+    if (!fish) {
+        return -Infinity;
+    }
+    const rarity = String(fish.rarity || "normal");
+    const hp = fish.hp == null ? 1 : Math.max(1, Number(fish.hp) || 1);
+    let score = Math.max(0, Number(fish.score) || 0);
+    if (rarity === "rogue_elite" || rarity === "rogue_chest") {
+        score += 8000;
+    } else if (rarity === "boss") {
+        score += 5000;
+    } else if (rarity.indexOf("tide") >= 0) {
+        score += 700;
+    }
+    return score - hp * 8;
+}
+
+function chooseBotTarget(roomState) {
+    return roomState.fish
+        .filter((fish) => fish.x > -120 && fish.x < WIDTH + 120 && fish.y > -120 && fish.y < HEIGHT + 120)
+        .sort((a, b) => getBotTargetScore(b) - getBotTargetScore(a))[0] || null;
+}
+
+function chooseBotRogueBuff(roomState, player, now) {
+    ensurePlayerRogueState(player);
+    cleanupExpiredRogueChoice(player, now);
+    const choice = player.roguePendingChoice;
+    if (!choice || now < (player.botNextBuffAt || 0)) {
+        return;
+    }
+    const options = choice.options || [];
+    if (!options.length) {
+        player.roguePendingChoice = null;
+        return;
+    }
+    const preferred = options.find((item) => item.id === "rapid_shells")
+        || options.find((item) => item.id === "wide_net")
+        || options.find((item) => item.id === "golden_net")
+        || options[0];
+    applyRogueBuffChoice(roomState, player, { choiceId: choice.id, buffId: preferred.id });
+    player.botNextBuffAt = now + rnd(1200, 2400);
+}
+
+function updateBots(roomState) {
+    if (roomState.room.phase !== "playing") {
+        return;
+    }
+    const now = Date.now();
+    const config = getRoomConfig(roomState);
+    for (const player of roomState.players.values()) {
+        if (!isBotPlayer(player) || player.seatIndex < 0) {
+            continue;
+        }
+        player.lastSeen = now;
+        player.disconnectedAt = null;
+        chooseBotRogueBuff(roomState, player, now);
+        if (now < (player.botNextShotAt || 0)) {
+            continue;
+        }
+        const target = chooseBotTarget(roomState);
+        const interval = getBotShotIntervalMs(config);
+        if (!target) {
+            player.botNextShotAt = now + Math.round(interval * 0.45);
+            continue;
+        }
+        const level = clampLevel(config.botCannonLevel || player.cannonLevel || 1, config);
+        const cost = getPlayerShotCost(level, config, player);
+        if (player.coins < cost) {
+            player.coins = Math.max(cost * 60, Math.round(Number(config.botInitialCoins) || 0));
+        }
+        const accuracy = getBotAccuracy(config);
+        const jitter = 2 + (1 - accuracy) * 28;
+        const rotate = getBotAimRotate(player, target) + (Math.random() * 2 - 1) * jitter;
+        const result = firePlayerBullet(roomState, player, level, rotate, {
+            at: now,
+            messagePrefix: "AI 开炮",
+            note: "AI 开炮扣费"
+        });
+        player.botNextShotAt = now + Math.round(interval * (0.72 + Math.random() * 0.56));
+        if (!result.ok) {
+            player.message = result.message || "AI 等待开炮";
+        }
+    }
 }
 
 function getBossDamageRanking(fish) {
@@ -4913,6 +5257,11 @@ function detectHits(roomState) {
                         player.message = "\u51fb\u4e2dBoss -" + dealtDamage;
                     }
                     if (fish.hp > 0) {
+                        if (hitAt - (Number(fish.lastHitEventAt) || 0) < HIT_EVENT_THROTTLE_MS) {
+                            roomState.bullets.splice(bulletIndex, 1);
+                            break;
+                        }
+                        fish.lastHitEventAt = hitAt;
                         roomState.events.push({
                             id: makeId("boss_hit"),
                             type: "boss_hit",
@@ -4943,6 +5292,11 @@ function detectHits(roomState) {
                         player.message = "\u547d\u4e2d\u5b9d\u7bb1 -" + dealtDamage;
                     }
                     if (fish.hp > 0) {
+                        if (hitAt - (Number(fish.lastHitEventAt) || 0) < HIT_EVENT_THROTTLE_MS) {
+                            roomState.bullets.splice(bulletIndex, 1);
+                            break;
+                        }
+                        fish.lastHitEventAt = hitAt;
                         roomState.events.push({
                             id: makeId("rogue_elite_hit"),
                             type: "rogue_elite_hit",
@@ -5151,6 +5505,7 @@ function tickRoom(roomState) {
         spawnFish(roomState);
         updateBossSkills(roomState);
         updateFish(roomState);
+        updateBots(roomState);
         updateBullets(roomState);
         detectHits(roomState);
     } else {
@@ -5197,7 +5552,7 @@ function makeSnapshot(roomState, currentPlayerId) {
                 bossMvpReward: player.bossMvpReward,
                 bossDropCount: player.bossDropCount,
                 bossDropReward: player.bossDropReward,
-                rogue: makeRoguePayload(player, player.id === currentPlayerId),
+                rogue: makeRoguePayload(player, player.id === currentPlayerId, config),
                 cannonLevel: player.cannonLevel,
                 rotate: player.rotate,
                 message: player.message,
@@ -5208,12 +5563,15 @@ function makeSnapshot(roomState, currentPlayerId) {
                 disconnectedAt: player.disconnectedAt || null,
                 reconnectRemainingMs: player.seatIndex >= 0 ? Math.max(0, RECONNECT_GRACE_MS - (now - player.lastSeen)) : 0,
                 isYou: player.id === currentPlayerId,
-                isHost: player.id === roomState.room.hostId
+                isHost: player.id === roomState.room.hostId,
+                isBot: isBotPlayer(player),
+                botProfile: isBotPlayer(player) ? (player.botProfile || {}) : null
             };
         });
     const seatedCount = snapshotPlayers.filter((player) => player.seatIndex >= 0 && isPlayerRetained(player, now)).length;
     const onlineSeatedCount = snapshotPlayers.filter((player) => player.seatIndex >= 0 && isPlayerOnline(player, now)).length;
     const spectatorCount = snapshotPlayers.filter((player) => player.seatIndex < 0 && isPlayerOnline(player, now)).length;
+    const botCount = snapshotPlayers.filter((player) => player.seatIndex >= 0 && isBotPlayer(player)).length;
     return {
         mode: "shared-room",
         roomId: roomState.id,
@@ -5231,6 +5589,7 @@ function makeSnapshot(roomState, currentPlayerId) {
             seated: seatedCount,
             onlineSeated: onlineSeatedCount,
             spectators: spectatorCount,
+            bots: botCount,
             maxPlayers: MAX_PLAYERS,
             maxSpectators: MAX_SPECTATORS
         },
@@ -5305,7 +5664,7 @@ function makeSnapshot(roomState, currentPlayerId) {
                 rotate: bullet.rotate
             };
         }),
-        recentEvents: roomState.events,
+        recentEvents: roomState.events.slice(-MAX_SNAPSHOT_EVENTS),
         timedTide: {
             enabled: !!config.timedTideEnabled,
             nextAt: roomState.timedTideNextAt || 0,
@@ -5333,6 +5692,7 @@ function makeLobbyRoomPayload(roomState) {
     const seated = snapshotPlayers.filter((player) => player.seatIndex >= 0 && isPlayerRetained(player, now)).length;
     const onlineSeated = snapshotPlayers.filter((player) => player.seatIndex >= 0 && isPlayerOnline(player, now)).length;
     const spectators = snapshotPlayers.filter((player) => player.seatIndex < 0 && isPlayerOnline(player, now)).length;
+    const bots = snapshotPlayers.filter((player) => player.seatIndex >= 0 && isBotPlayer(player)).length;
     return {
         id: roomState.id,
         name: roomState.name,
@@ -5344,6 +5704,7 @@ function makeLobbyRoomPayload(roomState) {
         seated,
         onlineSeated,
         spectators,
+        bots,
         maxPlayers: MAX_PLAYERS,
         maxSpectators: MAX_SPECTATORS,
         customConfig: hasRoomConfigOverrides(roomState),
@@ -5474,7 +5835,7 @@ function archiveLobbyRoom(payload) {
     if (roomState) {
         cleanupPlayers(roomState);
         const now = Date.now();
-        const hasOnline = Array.from(roomState.players.values()).some((player) => isPlayerOnline(player, now));
+        const hasOnline = Array.from(roomState.players.values()).some((player) => !isBotPlayer(player) && isPlayerOnline(player, now));
         if (hasOnline) {
             throw new Error("房间里还有在线玩家，不能归档");
         }
@@ -5883,31 +6244,7 @@ async function handleApi(req, res, pathname, url) {
                 return true;
             }
             const before = makeConfigPayload();
-            const config = saveConfigToDatabase({
-                fishSpawnChance: 0.1,
-                fishSpeedMultiplier: 1,
-                fishScoreMultiplier: 1,
-                hitRadiusMultiplier: 1,
-                bulletSpeedMultiplier: 1,
-                initialCoins: 1000,
-                shotCostMultiplier: 1,
-                coinRewardMultiplier: 1,
-                initialCannonLevel: 1,
-                maxCannonLevel: 7,
-                roundDurationMs: Number(process.env.ROUND_DURATION_MS || 180000),
-                bossEnabled: 1,
-                bossInitialDelayMs: DEFAULT_BOSS_INITIAL_DELAY_MS,
-                bossSpawnIntervalMs: DEFAULT_BOSS_SPAWN_INTERVAL_MS,
-                bossSpawnChance: DEFAULT_BOSS_SPAWN_CHANCE,
-                bossHpMultiplier: 1,
-                bossRewardMultiplier: 1,
-                bossSkillEnabled: 1,
-                bossSkillIntervalMs: 14000,
-                bossSkillChance: 0.75,
-                bossFishTideCount: 8,
-                bossRareDropChance: 0.28,
-                bossMvpBonusMultiplier: 0.2
-            });
+            const config = saveConfigToDatabase(DEFAULT_SERVER_CONFIG);
             const changes = makeAuditChanges(before, config);
             recordAdminAuditLog(Object.assign(getAuditSource(req, adminAuth), {
                 action: "config_reset",
@@ -6654,11 +6991,17 @@ server.on("upgrade", (req, socket) => {
     }
 });
 
+let lastSnapshotBroadcastAt = 0;
+
 setInterval(() => {
+    const now = Date.now();
     for (const roomState of rooms.values()) {
         tickRoom(roomState);
     }
-    broadcastSnapshots();
+    if (now - lastSnapshotBroadcastAt >= SNAPSHOT_MS) {
+        lastSnapshotBroadcastAt = now;
+        broadcastSnapshots();
+    }
 }, TICK_MS);
 
 server.listen(PORT, "0.0.0.0", () => {

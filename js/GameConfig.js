@@ -3,10 +3,10 @@
 
     var DEFAULT_CONFIG = {
         fishSpawnChance: 0.1,
-        fishSpeedMultiplier: 1,
+        fishSpeedMultiplier: 1.35,
         fishScoreMultiplier: 1,
         hitRadiusMultiplier: 1,
-        bulletSpeedMultiplier: 1,
+        bulletSpeedMultiplier: 1.8,
         initialAmmo: 10,
         ammoRewardStep: 20,
         initialCannonLevel: 1,
@@ -34,10 +34,19 @@
         timedTideFishCount: 10,
         timedTideWarningMs: 1400,
         rogueEventEnabled: 1,
-        rogueEventIntervalMs: 35000,
-        rogueEventChance: 0.55,
-        rogueEventHp: 4,
-        rogueEventRewardMultiplier: 1.35
+        rogueEventIntervalMs: 75000,
+        rogueEventChance: 0.32,
+        rogueEventHp: 5,
+        rogueEventRewardMultiplier: 1.35,
+        rogueLevelBaseXp: 18,
+        rogueLevelXpStep: 10,
+        rogueChestChance: 0.035,
+        rogueChoiceCooldownMs: 26000,
+        rogueChestCooldownMs: 22000,
+        botShotIntervalMs: 1250,
+        botAccuracy: 0.55,
+        botCannonLevel: 3,
+        botInitialCoins: 50000
     };
 
     function clampNumber(value, min, max, fallback) {
@@ -96,7 +105,16 @@
             rogueEventIntervalMs: Math.round(clampNumber(raw.rogueEventIntervalMs, 8000, 600000, DEFAULT_CONFIG.rogueEventIntervalMs)),
             rogueEventChance: clampNumber(raw.rogueEventChance, 0, 1, DEFAULT_CONFIG.rogueEventChance),
             rogueEventHp: Math.round(clampNumber(raw.rogueEventHp, 1, 30, DEFAULT_CONFIG.rogueEventHp)),
-            rogueEventRewardMultiplier: clampNumber(raw.rogueEventRewardMultiplier, 0, 20, DEFAULT_CONFIG.rogueEventRewardMultiplier)
+            rogueEventRewardMultiplier: clampNumber(raw.rogueEventRewardMultiplier, 0, 20, DEFAULT_CONFIG.rogueEventRewardMultiplier),
+            rogueLevelBaseXp: Math.round(clampNumber(raw.rogueLevelBaseXp, 4, 999, DEFAULT_CONFIG.rogueLevelBaseXp)),
+            rogueLevelXpStep: Math.round(clampNumber(raw.rogueLevelXpStep, 0, 999, DEFAULT_CONFIG.rogueLevelXpStep)),
+            rogueChestChance: clampNumber(raw.rogueChestChance, 0, 1, DEFAULT_CONFIG.rogueChestChance),
+            rogueChoiceCooldownMs: Math.round(clampNumber(raw.rogueChoiceCooldownMs, 0, 300000, DEFAULT_CONFIG.rogueChoiceCooldownMs)),
+            rogueChestCooldownMs: Math.round(clampNumber(raw.rogueChestCooldownMs, 0, 300000, DEFAULT_CONFIG.rogueChestCooldownMs)),
+            botShotIntervalMs: Math.round(clampNumber(raw.botShotIntervalMs, 350, 5000, DEFAULT_CONFIG.botShotIntervalMs)),
+            botAccuracy: clampNumber(raw.botAccuracy, 0, 1, DEFAULT_CONFIG.botAccuracy),
+            botCannonLevel: Math.round(clampNumber(raw.botCannonLevel, 1, 7, DEFAULT_CONFIG.botCannonLevel)),
+            botInitialCoins: Math.round(clampNumber(raw.botInitialCoins, 0, 9999999, DEFAULT_CONFIG.botInitialCoins))
         };
         if (config.initialCannonLevel > config.maxCannonLevel) {
             config.initialCannonLevel = config.maxCannonLevel;

@@ -338,6 +338,8 @@
         this.tasks = null;
         this.taskHint = "";
         this.lastTaskRefreshAt = 0;
+        this.lastPanelUpdateAt = 0;
+        this.lastPanelSignature = "";
         this.accountToken = getAccountToken();
         this.roomPassword = getStoredRoomPassword(this.roomId);
         this.account = null;
@@ -357,6 +359,10 @@
         this.seenEventOrder = [];
         this.seenBulletIds = {};
         this.seenBulletOrder = [];
+        this.lastRemoteShotSoundAt = 0;
+        this.lastRemoteHitSoundAt = 0;
+        this.lastRenderAt = 0;
+        this.renderFrameMs = 1000 / 40;
         this.hasSeenSnapshot = false;
         this.rewardFeed = [];
         this.lastRewardFeedRender = 0;
@@ -470,7 +476,7 @@
                     self.connected = false;
                     self.setStatus(error.message || "连接断开");
                 });
-        }, 100);
+        }, 160);
     };
 
     RoomClient.prototype.stopPolling = function () {
@@ -661,13 +667,34 @@
         this.processSnapshotEvents(state);
         this.syncBossKillSummary(state);
         this.updateHud();
-        this.updateAccountPanel();
         this.updateRoomMeta();
-        this.updateSeatLegend();
-        this.updateScoreboard();
-        this.updateSettlement();
-        this.updateRogueHud();
-        this.updateRogueChoicePanel();
+        var occupancy = state && state.occupancy ? state.occupancy : {};
+        var room = state && state.room ? state.room : {};
+        var rogueChoice = me && me.rogue ? me.rogue.pendingChoice : null;
+        var signature = [
+            room.phase || "",
+            room.roundNo || 0,
+            room.hostId || "",
+            occupancy.seated || 0,
+            occupancy.onlineSeated || 0,
+            occupancy.spectators || 0,
+            occupancy.bots || 0,
+            rogueChoice ? rogueChoice.id : ""
+        ].join("|");
+        var now = performance.now();
+        var shouldUpdatePanels = !this.lastPanelUpdateAt
+            || signature !== this.lastPanelSignature
+            || now - this.lastPanelUpdateAt >= 200;
+        if (shouldUpdatePanels) {
+            this.lastPanelUpdateAt = now;
+            this.lastPanelSignature = signature;
+            this.updateAccountPanel();
+            this.updateSeatLegend();
+            this.updateScoreboard();
+            this.updateSettlement();
+            this.updateRogueHud();
+            this.updateRogueChoicePanel();
+        }
     };
 
     RoomClient.prototype.rememberId = function (map, order, id, limit) {
@@ -706,7 +733,14 @@
         }
         for (var b = 0; b < bullets.length; b += 1) {
             if (this.rememberId(this.seenBulletIds, this.seenBulletOrder, bullets[b].id, 240)) {
-                this.playShotSound(bullets[b]);
+                var mine = bullets[b] && bullets[b].ownerId === this.playerId;
+                var now = performance.now();
+                if (mine || now - this.lastRemoteShotSoundAt > 140) {
+                    if (!mine) {
+                        this.lastRemoteShotSoundAt = now;
+                    }
+                    this.playShotSound(bullets[b]);
+                }
             }
         }
     };
@@ -714,7 +748,8 @@
     RoomClient.prototype.processSnapshotEvents = function (state) {
         var events = state && state.recentEvents ? state.recentEvents : [];
         var now = state && state.serverTime ? state.serverTime : Date.now();
-        for (var i = 0; i < events.length; i += 1) {
+        var start = Math.max(0, events.length - 80);
+        for (var i = start; i < events.length; i += 1) {
             var event = events[i];
             if (!event || !this.rememberId(this.seenEventIds, this.seenEventOrder, event.id, 220)) {
                 continue;
@@ -777,6 +812,23 @@
             return;
         }
         var profile = getSkinAudioProfile(event.skinId, event.feedStyle);
+        if (!own) {
+            var remoteNow = performance.now();
+            if (event.type === "hit") {
+                var remoteValue = getEventValue(event);
+                if (remoteValue < 180 || remoteNow - this.lastRemoteHitSoundAt < 220) {
+                    return;
+                }
+                this.lastRemoteHitSoundAt = remoteNow;
+            } else if (event.type === "boss_hit" || event.type === "rogue_elite_hit") {
+                if (remoteNow - this.lastRemoteHitSoundAt < 220) {
+                    return;
+                }
+                this.lastRemoteHitSoundAt = remoteNow;
+            } else if (event.type === "rogue_choice" || event.type === "rogue_buff" || event.type === "rogue_chest") {
+                return;
+            }
+        }
         if (event.type === "rogue_elite_kill") {
             this.sound.play("coin", own ? 0.68 : 0.3, { rate: 1.16 });
             this.sound.tone({ frequency: 520, endFrequency: 980, duration: 0.26, volume: own ? 0.18 : 0.08, type: "triangle" });
@@ -966,9 +1018,11 @@
         var fishType = Number(event.fishType) || 0;
         if (isCatchEvent(event)) {
             this.updateCombo(event, own);
-            this.pushRewardFeed(event, event.type === "boss_kill" ? "boss" : (event.type === "rogue_elite_kill" ? "rogue" : (value >= 140 || fishType >= 9 ? "rare" : "hit")));
+            if (own || event.type === "boss_kill" || event.type === "rogue_elite_kill" || value >= 180 || fishType >= 10) {
+                this.pushRewardFeed(event, event.type === "boss_kill" ? "boss" : (event.type === "rogue_elite_kill" ? "rogue" : (value >= 140 || fishType >= 9 ? "rare" : "hit")));
+            }
         }
-        if (event.type === "rogue_buff" || event.type === "rogue_chest") {
+        if (own && (event.type === "rogue_buff" || event.type === "rogue_chest")) {
             this.pushRewardFeed(event, event.type);
         }
         if (own && (isCatchEvent(event) || event.type === "boss_hit" || event.type === "task_complete")) {
@@ -976,8 +1030,12 @@
         }
         if (event.type === "hit") {
             var strong = value >= 140 || fishType >= 8;
-            this.triggerShake(strong ? 12 : 6, strong ? 360 : 180);
-            if (strong) {
+            if (own) {
+                this.triggerShake(strong ? 12 : 6, strong ? 360 : 180);
+            } else if (strong && value >= 180) {
+                this.triggerShake(4, 140);
+            }
+            if (own && strong) {
                 this.triggerFreeze(85);
                 this.triggerFlash("255,235,160", 0.14, 220);
             }
@@ -1013,13 +1071,17 @@
                 this.showBanner(event.message || "\u9009\u62e9\u4e00\u9879\u5f3a\u5316", "rogue", 1600);
             }
         } else if (event.type === "rogue_buff") {
-            this.triggerShake(own ? 10 : 5, 260);
-            this.triggerFlash("167,139,250", own ? 0.15 : 0.08, 300);
-            this.showBanner(makeEventLabel(event), "rogue", 1600);
+            if (own) {
+                this.triggerShake(10, 260);
+                this.triggerFlash("167,139,250", 0.15, 300);
+                this.showBanner(makeEventLabel(event), "rogue", 1600);
+            }
         } else if (event.type === "rogue_chest") {
-            this.triggerShake(own ? 12 : 6, 300);
-            this.triggerFlash("250,204,21", own ? 0.14 : 0.08, 300);
-            this.showBanner(makeEventLabel(event), "rogue", 1600);
+            if (own) {
+                this.triggerShake(12, 300);
+                this.triggerFlash("250,204,21", 0.14, 300);
+                this.showBanner(makeEventLabel(event), "rogue", 1600);
+            }
         } else if (event.type === "rogue_event_warning") {
             this.triggerShake(5, 180);
             this.showBanner(makeEventLabel(event), "rogue", 1600);
@@ -1031,7 +1093,9 @@
                 this.music.duck(0.82, 900);
             }
         } else if (event.type === "rogue_elite_hit") {
-            this.triggerShake(own ? 7 : 4, 160);
+            if (own) {
+                this.triggerShake(7, 160);
+            }
         } else if (event.type === "rogue_elite_kill") {
             this.triggerFreeze(105);
             this.triggerShake(own ? 18 : 10, 520);
@@ -1814,7 +1878,7 @@
         if ($("roomOccupancy")) {
             var occupancy = this.state && this.state.occupancy;
             $("roomOccupancy").textContent = occupancy
-                ? ("炮台 " + occupancy.seated + "/" + occupancy.maxPlayers + "，在线 " + occupancy.onlineSeated + "，观战 " + occupancy.spectators)
+                ? ("炮台 " + occupancy.seated + "/" + occupancy.maxPlayers + "，在线 " + occupancy.onlineSeated + "，AI " + (occupancy.bots || 0) + "，观战 " + occupancy.spectators)
                 : "炮台 0/4，观战 0";
         }
         if ($("finishRoundBtn")) {
@@ -1824,6 +1888,16 @@
         if ($("startRoundBtn")) {
             $("startRoundBtn").disabled = !room || !isHost || room.phase !== "settled";
             $("startRoundBtn").title = isHost ? "开始新一局" : "只有房主可以开新局";
+        }
+        if ($("addBotBtn")) {
+            var addFull = !!(this.state && this.state.occupancy && this.state.occupancy.seated >= this.state.occupancy.maxPlayers);
+            $("addBotBtn").disabled = !room || !isHost || addFull;
+            $("addBotBtn").title = isHost ? (addFull ? "炮台已满" : "添加一个同屏人机陪玩") : "只有房主可以添加人机";
+        }
+        if ($("removeBotBtn")) {
+            var bots = this.state && this.state.occupancy ? (this.state.occupancy.bots || 0) : 0;
+            $("removeBotBtn").disabled = !room || !isHost || bots <= 0;
+            $("removeBotBtn").title = isHost ? (bots > 0 ? "移除一个人机陪玩" : "当前没有人机") : "只有房主可以移除人机";
         }
         if ($("setRoomPasswordBtn")) {
             $("setRoomPasswordBtn").disabled = !isHost;
@@ -1944,7 +2018,7 @@
             row.appendChild(rank);
 
             var name = document.createElement("strong");
-            name.textContent = player.name + (player.isSpectator ? "（观战）" : (!player.online ? "（离线）" : ""));
+            name.textContent = player.name + (player.isBot ? "（AI）" : "") + (player.isSpectator ? "（观战）" : (!player.online ? "（离线）" : ""));
             name.style.color = player.color;
             row.appendChild(name);
 
@@ -2362,6 +2436,16 @@
                 self.sendAction({ type: "startRound" });
             };
         }
+        if ($("addBotBtn")) {
+            $("addBotBtn").onclick = function () {
+                self.sendAction({ type: "addBot" });
+            };
+        }
+        if ($("removeBotBtn")) {
+            $("removeBotBtn").onclick = function () {
+                self.sendAction({ type: "removeBot" });
+            };
+        }
         if ($("roomPasswordInput")) {
             $("roomPasswordInput").value = this.roomPassword;
             $("roomPasswordInput").onkeydown = function (event) {
@@ -2520,7 +2604,11 @@
         if (!this.running) {
             return;
         }
-        this.render();
+        var now = performance.now();
+        if (!this.lastRenderAt || now - this.lastRenderAt >= this.renderFrameMs) {
+            this.lastRenderAt = now;
+            this.render();
+        }
         requestAnimationFrame(function () {
             self.renderLoop();
         });
@@ -3175,9 +3263,19 @@
         var ctx = this.ctx;
         var events = this.state.recentEvents || [];
         var now = this.state.serverTime || Date.now();
-        for (var i = 0; i < events.length; i += 1) {
+        var start = Math.max(0, events.length - 36);
+        for (var i = start; i < events.length; i += 1) {
             var event = events[i];
             var age = now - event.at;
+            if (event.type === "hit" && event.playerId !== this.playerId && getEventValue(event) < 180) {
+                continue;
+            }
+            if (event.type === "rogue_elite_hit" && event.playerId !== this.playerId) {
+                continue;
+            }
+            if ((event.type === "rogue_choice" || event.type === "rogue_buff" || event.type === "rogue_chest") && event.playerId !== this.playerId) {
+                continue;
+            }
             var headline = event.type === "boss_spawn" || event.type === "boss_fish_tide" || event.type === "boss_skill" || event.type === "boss_phase" || event.type === "boss_warning" || event.type === "timed_tide_warning" || event.type === "timed_fish_tide" || event.type === "rogue_event_warning" || event.type === "rogue_elite_spawn";
             var triggerAt = Number(event.triggerAt) || 0;
             var headlineTtl = triggerAt > Number(event.at) ? Math.max(2400, triggerAt - Number(event.at) + 1200) : 2400;
@@ -3629,7 +3727,7 @@
             ctx.textAlign = "center";
             ctx.strokeStyle = "rgba(0,0,0,.75)";
             ctx.lineWidth = 4;
-            var nameText = player.name + (player.isYou ? "（我）" : "") + (player.online === false ? "（离线）" : "");
+            var nameText = player.name + (player.isBot ? "（AI）" : "") + (player.isYou ? "（我）" : "") + (player.online === false ? "（离线）" : "");
             ctx.strokeText(nameText, player.labelX, player.labelY);
             ctx.fillStyle = accentColor;
             ctx.fillText(nameText, player.labelX, player.labelY);
@@ -3673,6 +3771,18 @@
             rogue: me && me.rogue ? me.rogue : null,
             rogueChoice: me && me.rogue ? me.rogue.pendingChoice : null,
             players: this.state ? this.state.players : [],
+            bots: this.state ? this.state.players.filter(function (player) {
+                return !!player.isBot;
+            }).map(function (player) {
+                return {
+                    id: player.id,
+                    name: player.name,
+                    seatIndex: player.seatIndex,
+                    cannonLevel: player.cannonLevel,
+                    shots: player.shots,
+                    spent: player.spent
+                };
+            }) : [],
             room: this.state ? this.state.room : null,
             rogueEvent: this.state ? this.state.rogueEvent : null,
             timedTide: this.state ? this.state.timedTide : null,
@@ -3776,7 +3886,7 @@
                     y: bullet.y
                 };
             }) : [],
-            recentEvents: this.state ? this.state.recentEvents : [],
+            recentEvents: this.state && this.state.recentEvents ? this.state.recentEvents.slice(-40) : [],
             status: this.statusText
         };
     };

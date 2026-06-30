@@ -583,6 +583,26 @@
                 <input id="bulletSpeedMultiplier" type="number" min="0.2" max="5" step="0.1">
             </label>
             <small>越大炮弹飞得越快。</small>
+            <label>
+                <span>人机开炮间隔 ms</span>
+                <input id="botShotIntervalMs" type="number" min="350" max="5000" step="50">
+            </label>
+            <small>越小人机开炮越频繁，建议 1200-1800，低配机器可以更高。</small>
+            <label>
+                <span>人机命中准度</span>
+                <input id="botAccuracy" type="number" min="0" max="1" step="0.05">
+            </label>
+            <small>0 到 1，越高越会抢鱼。</small>
+            <label>
+                <span>人机炮台等级</span>
+                <input id="botCannonLevel" type="number" min="1" max="7" step="1">
+            </label>
+            <small>房主添加人机后，AI 默认使用这个炮台等级。</small>
+            <label>
+                <span>人机初始金币</span>
+                <input id="botInitialCoins" type="number" min="0" max="9999999" step="100">
+            </label>
+            <small>只用于本房间陪玩，不写入账号钱包。</small>
         </section>
 
         <section>
@@ -732,6 +752,31 @@
                 <input id="rogueEventRewardMultiplier" type="number" min="0" max="20" step="0.05">
             </label>
             <small>影响宝箱鱼自身金币奖励，三选一强化额外发放。</small>
+            <label>
+                <span>强化升级基础经验</span>
+                <input id="rogueLevelBaseXp" type="number" min="4" max="999" step="1">
+            </label>
+            <small>玩家本局第一次升级三选一需要的经验，越高翻牌越少。</small>
+            <label>
+                <span>强化每级递增经验</span>
+                <input id="rogueLevelXpStep" type="number" min="0" max="999" step="1">
+            </label>
+            <small>每升一级后，下一次三选一额外增加的经验门槛。</small>
+            <label>
+                <span>普通掉箱概率</span>
+                <input id="rogueChestChance" type="number" min="0" max="1" step="0.005">
+            </label>
+            <small>普通捕鱼额外掉强化宝箱的基础概率；设为 0 可关闭普通掉箱。</small>
+            <label>
+                <span>翻牌冷却 ms</span>
+                <input id="rogueChoiceCooldownMs" type="number" min="0" max="300000" step="1000">
+            </label>
+            <small>同一玩家两次三选一之间的最短间隔，单位毫秒。</small>
+            <label>
+                <span>普通宝箱冷却 ms</span>
+                <input id="rogueChestCooldownMs" type="number" min="0" max="300000" step="1000">
+            </label>
+            <small>普通捕鱼掉箱的个人冷却，防止连续爆箱。</small>
             <div id="serverConfigStatus"></div>
             <label>
                 <span>房间配置 ID</span>
@@ -1118,6 +1163,10 @@
         "initialCannonLevel",
         "maxCannonLevel",
         "bulletSpeedMultiplier",
+        "botShotIntervalMs",
+        "botAccuracy",
+        "botCannonLevel",
+        "botInitialCoins",
         "bgmTrack",
         "roundDurationMs",
         "bossEnabled",
@@ -1141,7 +1190,12 @@
         "rogueEventIntervalMs",
         "rogueEventChance",
         "rogueEventHp",
-        "rogueEventRewardMultiplier"
+        "rogueEventRewardMultiplier",
+        "rogueLevelBaseXp",
+        "rogueLevelXpStep",
+        "rogueChestChance",
+        "rogueChoiceCooldownMs",
+        "rogueChestCooldownMs"
     ];
     var serverConfigFields = [
         "fishSpawnChance",
@@ -1154,6 +1208,10 @@
         "initialCannonLevel",
         "maxCannonLevel",
         "bulletSpeedMultiplier",
+        "botShotIntervalMs",
+        "botAccuracy",
+        "botCannonLevel",
+        "botInitialCoins",
         "roundDurationMs",
         "bossEnabled",
         "bossInitialDelayMs",
@@ -1176,7 +1234,12 @@
         "rogueEventIntervalMs",
         "rogueEventChance",
         "rogueEventHp",
-        "rogueEventRewardMultiplier"
+        "rogueEventRewardMultiplier",
+        "rogueLevelBaseXp",
+        "rogueLevelXpStep",
+        "rogueChestChance",
+        "rogueChoiceCooldownMs",
+        "rogueChestCooldownMs"
     ];
     var adminAccounts = [];
     var selectedAdminAccountId = "";
