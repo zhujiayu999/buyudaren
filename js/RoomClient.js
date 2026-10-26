@@ -43,6 +43,17 @@
         { w: 74, h: 94 }
     ];
 
+    var WEB_SIZE = [
+        null,
+        { x: 332, y: 373, w: 87, h: 86 },
+        { x: 13, y: 413, w: 108, h: 106 },
+        { x: 177, y: 369, w: 125, h: 124 },
+        { x: 252, y: 179, w: 149, h: 149 },
+        { x: 1, y: 244, w: 160, h: 154 },
+        { x: 21, y: 22, w: 198, h: 199 },
+        { x: 241, y: 0, w: 180, h: 179 }
+    ];
+
     var CLIENT_KEY = "fishjoy_room_client_id";
     var ACCOUNT_TOKEN_KEY = "fishjoy_account_token";
     var ROOM_PASSWORD_KEY = "fishjoy_room_password";
@@ -52,6 +63,19 @@
 
     function $(id) {
         return document.getElementById(id);
+    }
+
+    function sameHudState(a, b) {
+        return !!a && !!b
+            && a.playerText === b.playerText
+            && a.coinsText === b.coinsText
+            && a.netText === b.netText
+            && a.netTone === b.netTone
+            && a.levelText === b.levelText
+            && a.hintText === b.hintText
+            && a.hintActive === b.hintActive
+            && a.levelDisabled === b.levelDisabled
+            && a.levelTitle === b.levelTitle;
     }
 
     function clamp(value, min, max) {
@@ -74,12 +98,60 @@
         return month + "/" + day + " " + (hour < 10 ? "0" + hour : hour) + ":" + (minute < 10 ? "0" + minute : minute);
     }
 
+    function formatEventCountdown(nextAt, now, active, enabled, pending) {
+        if (!enabled) {
+            return "关闭";
+        }
+        if (active) {
+            return "进行中";
+        }
+        if (!nextAt) {
+            return "等待";
+        }
+        var seconds = Math.max(0, Math.ceil((Number(nextAt) - Number(now || Date.now())) / 1000));
+        return (pending === false ? "判定 " : "") + seconds + "s";
+    }
+
     function cloneState(state) {
         try {
             return JSON.parse(JSON.stringify(state));
         } catch (error) {
             return state;
         }
+    }
+
+    function createAmbientBubbles(count) {
+        var list = [];
+        for (var i = 0; i < count; i += 1) {
+            list.push({
+                x: Math.random(),
+                y: Math.random(),
+                radius: 1.4 + Math.random() * 3.8,
+                speed: 0.12 + Math.random() * 0.3,
+                drift: -0.18 + Math.random() * 0.36,
+                alpha: 0.15 + Math.random() * 0.28,
+                wobble: 14 + Math.random() * 40,
+                offset: Math.random() * Math.PI * 2
+            });
+        }
+        return list;
+    }
+
+    function createCurrentBands(count) {
+        var list = [];
+        for (var i = 0; i < count; i += 1) {
+            list.push({
+                x: Math.random(),
+                y: Math.random(),
+                width: 0.14 + Math.random() * 0.28,
+                height: 0.03 + Math.random() * 0.07,
+                speed: 0.015 + Math.random() * 0.03,
+                alpha: 0.045 + Math.random() * 0.07,
+                tilt: -0.36 + Math.random() * 0.72,
+                hue: i % 2 === 0 ? "125,211,252" : "103,232,249"
+            });
+        }
+        return list;
     }
 
     function getEventValue(event) {
@@ -340,6 +412,7 @@
         this.lastTaskRefreshAt = 0;
         this.lastPanelUpdateAt = 0;
         this.lastPanelSignature = "";
+        this.lastEventPacingSignature = "";
         this.accountToken = getAccountToken();
         this.roomPassword = getStoredRoomPassword(this.roomId);
         this.account = null;
@@ -362,10 +435,32 @@
         this.lastRemoteShotSoundAt = 0;
         this.lastRemoteHitSoundAt = 0;
         this.lastRenderAt = 0;
-        this.renderFrameMs = 1000 / 40;
+        this.renderFrameMs = 1000 / 60;
+        this.perfMetrics = {
+            samples: new Array(120),
+            sampleCount: 0,
+            sampleIndex: 0,
+            frames: 0,
+            windowStartedAt: performance.now(),
+            fps: 0,
+            averageRenderMs: 0,
+            p95RenderMs: 0,
+            maxRenderMs: 0
+        };
+        this.currentFrameNow = 0;
+        this.currentFrameWallNow = 0;
+        this.currentServerNow = 0;
         this.hasSeenSnapshot = false;
+        this.hudElements = null;
+        this.lastHudState = null;
+        this.rewardFeedListEl = null;
+        this.rewardFeedSignature = "";
+        this.rewardFeedDirty = true;
+        this.nextRewardFeedExpiryAt = 0;
         this.rewardFeed = [];
         this.lastRewardFeedRender = 0;
+        this.waterBubbles = createAmbientBubbles(28);
+        this.currentBands = createCurrentBands(7);
         this.combo = { count: 0, lastAt: 0, pulseUntil: 0 };
         this.activeRogueChoiceId = null;
         this.rogueSelectedBuffId = null;
@@ -395,6 +490,33 @@
         }) : null;
         this.audioStarted = false;
         this.running = false;
+        this.activeWebs = [];
+        this.activeCoins = [];
+        this.activePopups = [];
+        this.trauma = 0;
+        this.lastShakeNow = 0;
+        this.causticRays = [
+            { x: 0.15, width: 90, tilt: -0.22, speed: 0.8, alpha: 0.08 },
+            { x: 0.35, width: 130, tilt: -0.18, speed: 1.1, alpha: 0.12 },
+            { x: 0.62, width: 110, tilt: -0.25, speed: 0.9, alpha: 0.10 },
+            { x: 0.82, width: 140, tilt: -0.19, speed: 1.2, alpha: 0.09 }
+        ];
+        this.lockedTargetFishId = null;
+        this.feverEnergy = 0;
+        this.feverActiveUntil = 0;
+        this.waterRipples = [];
+        this.planktons = [];
+        for (var p = 0; p < 32; p += 1) {
+            this.planktons.push({
+                x: Math.random(),
+                y: Math.random(),
+                radius: 0.8 + Math.random() * 1.8,
+                driftSpeed: 0.008 + Math.random() * 0.015,
+                pulseSpeed: 0.002 + Math.random() * 0.003,
+                offset: Math.random() * Math.PI * 2,
+                color: p % 2 === 0 ? "rgba(56, 189, 248," : "rgba(52, 211, 153,"
+            });
+        }
     }
 
     RoomClient.prototype.start = function () {
@@ -652,6 +774,7 @@
 
     RoomClient.prototype.applyState = function (state) {
         this.state = state;
+        this.lastStateReceivedAt = performance.now();
         if (state && state.roomId) {
             this.roomId = normalizeRoomId(state.roomId);
         }
@@ -694,6 +817,7 @@
             this.updateSettlement();
             this.updateRogueHud();
             this.updateRogueChoicePanel();
+            this.updateEventPacingPanel();
         }
     };
 
@@ -947,7 +1071,8 @@
             at: performance.now()
         });
         this.rewardFeed = this.rewardFeed.slice(0, 6);
-        this.updateRewardFeed();
+        this.rewardFeedDirty = true;
+        this.updateRewardFeed(this.currentFrameNow || performance.now());
     };
 
     RoomClient.prototype.showBossKillSummary = function (event) {
@@ -1004,6 +1129,13 @@
         }
         this.combo.lastAt = eventAt;
         this.combo.pulseUntil = performance.now() + 1500;
+        this.feverEnergy = Math.min(100, (this.feverEnergy || 0) + 12 + (this.combo.count || 1) * 2);
+        if (this.combo.count === 5 || this.feverEnergy >= 100) {
+            var nowTime = performance.now();
+            if (!this.feverActiveUntil || nowTime >= this.feverActiveUntil) {
+                this.triggerFeverMode();
+            }
+        }
         if (this.combo.count === 3 || this.combo.count === 5 || this.combo.count === 10 || this.combo.count % 15 === 0) {
             this.showBanner(this.combo.count + " 连击", "combo", 1300);
             if (this.sound) {
@@ -1016,6 +1148,16 @@
         var own = event.playerId && event.playerId === this.playerId;
         var value = getEventValue(event);
         var fishType = Number(event.fishType) || 0;
+        if (event.x != null && event.y != null) {
+            var effectColor = getEventSkinColor(event, "#facc15");
+            if (event.type === "hit" || event.type === "boss_hit" || event.type === "rogue_elite_hit") {
+                this.addWebBurst(event.x, event.y, event.cannonLevel || (own ? this.cannonLevel : 1), effectColor);
+            }
+            if (isCatchEvent(event) || event.type === "boss_kill" || event.type === "rogue_elite_kill") {
+                this.addCoinFlightBurst(event);
+            }
+            this.addSpringPopup(event);
+        }
         if (isCatchEvent(event)) {
             this.updateCombo(event, own);
             if (own || event.type === "boss_kill" || event.type === "rogue_elite_kill" || value >= 180 || fishType >= 10) {
@@ -1030,18 +1172,21 @@
         }
         if (event.type === "hit") {
             var strong = value >= 140 || fishType >= 8;
+            this.addTrauma(own ? (strong ? 0.38 : 0.16) : 0.08);
             if (own) {
                 this.triggerShake(strong ? 12 : 6, strong ? 360 : 180);
-            } else if (strong && value >= 180) {
-                this.triggerShake(4, 140);
             }
             if (own && strong) {
                 this.triggerFreeze(85);
                 this.triggerFlash("255,235,160", 0.14, 220);
             }
         } else if (event.type === "boss_hit") {
-            this.triggerShake(own ? 8 : 4, 170);
+            this.addTrauma(own ? 0.28 : 0.12);
+            if (own) {
+                this.triggerShake(8, 170);
+            }
         } else if (event.type === "boss_kill") {
+            this.addTrauma(own ? 0.95 : 0.65);
             this.showBossKillSummary(event);
             this.triggerFreeze(150);
             this.triggerShake(24, 720);
@@ -1051,6 +1196,7 @@
                 this.music.duck(0.72, 1700);
             }
         } else if (event.type === "boss_mvp" || event.type === "boss_drop") {
+            this.addTrauma(own ? 0.35 : 0.18);
             if (event.type === "boss_drop") {
                 this.addDropFlight(event);
             }
@@ -1470,7 +1616,18 @@
     RoomClient.prototype.setStatus = function (text) {
         this.statusText = text;
         if ($("roomStatus")) {
+            var tone = "idle";
+            if (/WebSocket/.test(text)) {
+                tone = "live";
+            } else if (/\u8f6e\u8be2/.test(text)) {
+                tone = "polling";
+            } else if (/\u9700\u8981|\u65ad\u5f00|\u5931\u8d25|\u9519\u8bef/.test(text)) {
+                tone = "alert";
+            } else if (/\u8fde\u63a5|\u52a0\u8f7d|\u8fdb\u5165/.test(text)) {
+                tone = "busy";
+            }
             $("roomStatus").textContent = text;
+            $("roomStatus").setAttribute("data-state", tone);
         }
     };
 
@@ -1488,31 +1645,85 @@
         this.setAccountDrawer(!this.accountDrawerOpen);
     };
 
+    RoomClient.prototype.getHudElements = function () {
+        if (!this.hudElements) {
+            this.hudElements = {
+                roomPlayer: $("roomPlayer"),
+                roomCoins: $("roomCoins"),
+                roomNet: $("roomNet"),
+                roomLevel: $("roomLevel"),
+                roomHint: $("roomHint"),
+                levelDownBtn: $("levelDownBtn"),
+                levelUpBtn: $("levelUpBtn")
+            };
+        }
+        return this.hudElements;
+    };
+
+    RoomClient.prototype.getRewardFeedListElement = function () {
+        if (!this.rewardFeedListEl) {
+            this.rewardFeedListEl = $("rewardFeedList");
+        }
+        return this.rewardFeedListEl;
+    };
+
     RoomClient.prototype.updateHud = function () {
         var me = this.getMe();
-        if ($("roomPlayer")) {
-            $("roomPlayer").textContent = me ? me.name + " / " + (me.isSpectator ? "观战" : me.seatName) : this.playerName;
+        var netValue = Number(me ? me.net : 0) || 0;
+        var hintText = this.hintText || "\u70b9\u51fb\u753b\u9762\u5f00\u706b\uff0c\u62a2\u540c\u4e00\u7fa4\u9c7c";
+        var nextState = {
+            playerText: me ? me.name + " / " + (me.isSpectator ? "瑙傛垬" : me.seatName) : this.playerName,
+            coinsText: String(me ? me.coins : 0),
+            netText: String(me ? ((netValue >= 0 ? "+" : "") + netValue) : 0),
+            netTone: netValue > 0 ? "positive" : (netValue < 0 ? "negative" : "neutral"),
+            levelText: String(this.cannonLevel),
+            hintText: hintText,
+            hintActive: !!this.hintText,
+            levelDisabled: !!(me && me.isSpectator),
+            levelTitle: me && me.isSpectator ? "瑙傛垬涓笉鑳借皟鐐彴" : ""
+        };
+        if (sameHudState(this.lastHudState, nextState)) {
+            return;
         }
-        if ($("roomCoins")) {
-            $("roomCoins").textContent = me ? me.coins : 0;
+        var els = this.getHudElements();
+        if (els.roomPlayer && (!this.lastHudState || this.lastHudState.playerText !== nextState.playerText)) {
+            els.roomPlayer.textContent = nextState.playerText;
         }
-        if ($("roomNet")) {
-            $("roomNet").textContent = me ? ((me.net >= 0 ? "+" : "") + me.net) : 0;
+        if (els.roomCoins && (!this.lastHudState || this.lastHudState.coinsText !== nextState.coinsText)) {
+            els.roomCoins.textContent = nextState.coinsText;
         }
-        if ($("roomLevel")) {
-            $("roomLevel").textContent = this.cannonLevel;
+        if (els.roomNet && (!this.lastHudState || this.lastHudState.netText !== nextState.netText)) {
+            els.roomNet.textContent = nextState.netText;
         }
-        if ($("roomHint")) {
-            $("roomHint").textContent = this.hintText || "";
+        if (els.roomNet && (!this.lastHudState || this.lastHudState.netTone !== nextState.netTone)) {
+            els.roomNet.className = "money net-value " + nextState.netTone;
         }
-        if ($("levelDownBtn")) {
-            $("levelDownBtn").disabled = !!(me && me.isSpectator);
-            $("levelDownBtn").title = me && me.isSpectator ? "观战中不能调炮台" : "";
+        if (els.roomLevel && (!this.lastHudState || this.lastHudState.levelText !== nextState.levelText)) {
+            els.roomLevel.textContent = nextState.levelText;
         }
-        if ($("levelUpBtn")) {
-            $("levelUpBtn").disabled = !!(me && me.isSpectator);
-            $("levelUpBtn").title = me && me.isSpectator ? "观战中不能调炮台" : "";
+        if (els.roomHint && (!this.lastHudState || this.lastHudState.hintText !== nextState.hintText)) {
+            els.roomHint.textContent = nextState.hintText;
         }
+        if (els.roomHint && (!this.lastHudState || this.lastHudState.hintActive !== nextState.hintActive)) {
+            els.roomHint.className = nextState.hintActive ? "hint active" : "hint";
+        }
+        if (els.levelDownBtn) {
+            if (els.levelDownBtn.disabled !== nextState.levelDisabled) {
+                els.levelDownBtn.disabled = nextState.levelDisabled;
+            }
+            if (els.levelDownBtn.title !== nextState.levelTitle) {
+                els.levelDownBtn.title = nextState.levelTitle;
+            }
+        }
+        if (els.levelUpBtn) {
+            if (els.levelUpBtn.disabled !== nextState.levelDisabled) {
+                els.levelUpBtn.disabled = nextState.levelDisabled;
+            }
+            if (els.levelUpBtn.title !== nextState.levelTitle) {
+                els.levelUpBtn.title = nextState.levelTitle;
+            }
+        }
+        this.lastHudState = nextState;
     };
 
     RoomClient.prototype.updateRogueHud = function () {
@@ -1573,6 +1784,96 @@
             }
         }
         box.appendChild(buffs);
+    };
+
+    RoomClient.prototype.getEventPacingState = function () {
+        var state = this.state || {};
+        var now = Number(state.serverTime) || Date.now();
+        var room = state.room || {};
+        var boss = state.bossEvent || {};
+        var tide = state.timedTide || {};
+        var chest = state.rogueEvent || {};
+        var playing = room.phase === "playing";
+        var items = [
+            {
+                key: "boss",
+                label: "首领",
+                count: Number(boss.count) || 0,
+                active: (Number(boss.activeTargets) || 0) > 0,
+                enabled: playing && boss.enabled !== false,
+                pending: true,
+                nextAt: Number(boss.nextAt) || 0,
+                defeated: Number(boss.defeated) || 0
+            },
+            {
+                key: "tide",
+                label: "鱼潮",
+                count: Number(tide.count) || 0,
+                active: false,
+                enabled: playing && tide.enabled !== false,
+                pending: tide.pending !== false,
+                nextAt: Number(tide.nextAt) || 0
+            },
+            {
+                key: "chest",
+                label: "宝箱",
+                count: Number(chest.count) || 0,
+                active: (Number(chest.activeTargets) || 0) > 0,
+                enabled: playing && chest.enabled !== false,
+                pending: chest.pending !== false,
+                nextAt: Number(chest.nextAt) || 0
+            }
+        ];
+        items.forEach(function (item) {
+            item.remainingMs = item.nextAt ? Math.max(0, item.nextAt - now) : 0;
+            item.status = formatEventCountdown(item.nextAt, now, item.active, item.enabled, item.pending);
+        });
+        var activeItem = items.filter(function (item) { return item.active; })[0] || null;
+        var nextItem = items.filter(function (item) {
+            return item.enabled && item.pending !== false && item.nextAt > now;
+        }).sort(function (a, b) {
+            return a.nextAt - b.nextAt;
+        })[0] || null;
+        return {
+            roundNo: Number(room.roundNo) || 0,
+            phase: room.phase || "waiting",
+            headline: activeItem
+                ? activeItem.label + "进行中"
+                : (nextItem ? ("下一事件 " + nextItem.label + " " + nextItem.status) : (playing ? "等待事件排程" : "本局已结束")),
+            items: items
+        };
+    };
+
+    RoomClient.prototype.updateEventPacingPanel = function () {
+        var list = $("eventPacingStats");
+        var headline = $("eventPacingNext");
+        if (!list || !headline) {
+            return;
+        }
+        var pacing = this.getEventPacingState();
+        var signature = pacing.roundNo + "|" + pacing.phase + "|" + pacing.headline + "|" + pacing.items.map(function (item) {
+            return item.key + ":" + item.count + ":" + item.status + ":" + (item.active ? 1 : 0);
+        }).join("|");
+        if (signature === this.lastEventPacingSignature) {
+            return;
+        }
+        this.lastEventPacingSignature = signature;
+        headline.textContent = pacing.headline;
+        list.textContent = "";
+        pacing.items.forEach(function (item) {
+            var stat = document.createElement("div");
+            stat.className = "event-pacing-stat" + (item.active ? " active" : "");
+            var label = document.createElement("span");
+            label.textContent = item.label;
+            var count = document.createElement("b");
+            count.textContent = "x" + item.count;
+            var status = document.createElement("em");
+            status.textContent = item.status;
+            stat.appendChild(label);
+            stat.appendChild(count);
+            stat.appendChild(status);
+            list.appendChild(stat);
+        });
     };
 
     RoomClient.prototype.updateRogueChoicePanel = function () {
@@ -1646,17 +1947,33 @@
         });
     };
 
-    RoomClient.prototype.updateRewardFeed = function () {
-        var list = $("rewardFeedList");
+    RoomClient.prototype.updateRewardFeed = function (now) {
+        var list = this.getRewardFeedListElement();
         if (!list) {
             return;
         }
-        list.textContent = "";
-        var now = performance.now();
+        now = now || performance.now();
+        var nextExpiryAt = 0;
         var items = this.rewardFeed.filter(function (item) {
             return now - item.at < 6800;
         });
         this.rewardFeed = items;
+        for (var i = 0; i < items.length; i += 1) {
+            var itemExpiryAt = items[i].at + 6800;
+            if (!nextExpiryAt || itemExpiryAt < nextExpiryAt) {
+                nextExpiryAt = itemExpiryAt;
+            }
+        }
+        this.nextRewardFeedExpiryAt = nextExpiryAt;
+        var signature = items.length ? items.map(function (item) {
+            return item.id;
+        }).join("|") : "empty";
+        if (signature === this.rewardFeedSignature && !this.rewardFeedDirty) {
+            return;
+        }
+        this.rewardFeedDirty = false;
+        this.rewardFeedSignature = signature;
+        list.textContent = "";
         if (!items.length) {
             var empty = document.createElement("div");
             empty.className = "reward-feed-empty";
@@ -2315,6 +2632,7 @@
                 }
                 var point = self.aimAtEvent(event, true);
                 if (point) {
+                    self.addWaterRipple(point.x, point.y);
                     self.shootAt(point.x, point.y);
                 }
             });
@@ -2344,7 +2662,10 @@
         this.canvas.addEventListener("mousedown", function (event) {
             event.preventDefault();
             var point = self.aimAtEvent(event, true) || self.getCanvasPoint(event);
-            self.shootAt(point.x, point.y);
+            if (point) {
+                self.addWaterRipple(point.x, point.y);
+                self.shootAt(point.x, point.y);
+            }
         });
         this.canvas.addEventListener("touchstart", function (event) {
             if (!event.changedTouches.length) {
@@ -2352,7 +2673,10 @@
             }
             event.preventDefault();
             var point = self.aimAtEvent(event.changedTouches[0], true) || self.getCanvasPoint(event.changedTouches[0]);
-            self.shootAt(point.x, point.y);
+            if (point) {
+                self.addWaterRipple(point.x, point.y);
+                self.shootAt(point.x, point.y);
+            }
         }, { passive: false });
         this.canvas.addEventListener("touchmove", function (event) {
             if (!event.changedTouches.length) {
@@ -2526,6 +2850,22 @@
         this.sendAction({ type: "level", level: this.cannonLevel });
     };
 
+    RoomClient.prototype.findFishAt = function (x, y) {
+        if (!this.state || !this.state.fish) {
+            return null;
+        }
+        var fishList = this.state.fish;
+        for (var i = fishList.length - 1; i >= 0; i -= 1) {
+            var f = fishList[i];
+            var size = FISH_SIZE[f.type] || { w: 60, h: 60, collR: 45 };
+            var radius = Math.max(35, (size.collR || 45) * 0.9);
+            if (Math.hypot(f.x - x, f.y - y) <= radius) {
+                return f;
+            }
+        }
+        return null;
+    };
+
     RoomClient.prototype.shootAt = function (x, y) {
         var me = this.getMe();
         if (me && me.isSpectator) {
@@ -2538,7 +2878,19 @@
             this.updateHud();
             return;
         }
-        var rotate = this.getRotateTo(x, y);
+        var clickedFish = this.findFishAt(x, y);
+        if (clickedFish) {
+            this.lockedTargetFishId = clickedFish.id;
+        } else {
+            var currTarget = this.getLockedTargetFish();
+            if (currTarget && Math.hypot(currTarget.x - x, currTarget.y - y) > 160) {
+                this.lockedTargetFishId = null;
+            }
+        }
+        var activeTarget = this.getLockedTargetFish();
+        var shootX = activeTarget ? activeTarget.x : x;
+        var shootY = activeTarget ? activeTarget.y : y;
+        var rotate = this.getRotateTo(shootX, shootY);
         if (rotate === null) {
             return;
         }
@@ -2605,53 +2957,87 @@
             return;
         }
         var now = performance.now();
-        if (!this.lastRenderAt || now - this.lastRenderAt >= this.renderFrameMs) {
+        if (!this.lastRenderAt || now - this.lastRenderAt >= this.renderFrameMs - 2) {
             this.lastRenderAt = now;
-            this.render();
+            this.render(now);
         }
         requestAnimationFrame(function () {
             self.renderLoop();
         });
     };
 
-    RoomClient.prototype.render = function () {
+    RoomClient.prototype.render = function (frameNow) {
+        var renderStartedAt = performance.now();
         var ctx = this.ctx;
         var liveState = this.state;
-        var renderState = this.getRenderState();
-        var offset = this.getShakeOffset();
+        var now = frameNow || performance.now();
+        this.currentFrameNow = now;
+        this.currentFrameWallNow = Date.now();
+        this.currentServerNow = liveState && liveState.serverTime ? liveState.serverTime : this.currentFrameWallNow;
+        var renderState = this.getRenderState(now);
+        var offset = this.getShakeOffset(now);
         ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
         ctx.save();
         ctx.translate(offset.x, offset.y);
         this.state = renderState;
         this.drawBackground();
         if (renderState) {
-            this.drawFish();
-            this.drawPlayers();
+            this.drawFish(now);
+            this.drawPlayers(now);
             this.drawBullets();
-            this.drawHitEvents();
+            this.drawActiveWebs(now);
+            this.drawHitEvents(now);
+            this.drawActiveCoins(now);
+            this.drawActivePopups(now);
             this.drawBossDamageBoard();
+            this.drawLockOnTarget(now);
         }
         this.state = liveState;
         ctx.restore();
         if (liveState) {
-            this.drawScreenFlash();
-            this.drawDropFlights();
-            this.drawBossKillSummary();
-            this.drawSkinCeremony();
-            this.drawCinematicBanner();
-            this.drawComboOverlay();
+            this.drawFeverVignette(now);
+            this.drawScreenFlash(now);
+            this.drawDropFlights(now);
+            this.drawBossKillSummary(now);
+            this.drawSkinCeremony(now);
+            this.drawCinematicBanner(now);
+            this.drawComboOverlay(now);
         }
-        if (this.rewardFeed.length && performance.now() - this.lastRewardFeedRender > 600) {
-            this.lastRewardFeedRender = performance.now();
-            this.updateRewardFeed();
+        if (this.rewardFeedDirty || (this.nextRewardFeedExpiryAt && now >= this.nextRewardFeedExpiryAt)) {
+            this.updateRewardFeed(now);
         }
         if (!this.connected || !liveState) {
             this.drawStatusOverlay();
         }
+        this.recordRenderPerformance(renderStartedAt, performance.now());
     };
 
-    RoomClient.prototype.getRenderState = function () {
-        var now = performance.now();
+    RoomClient.prototype.recordRenderPerformance = function (startedAt, finishedAt) {
+        var metrics = this.perfMetrics;
+        if (!metrics) {
+            return;
+        }
+        var duration = Math.max(0, Number(finishedAt) - Number(startedAt));
+        metrics.samples[metrics.sampleIndex] = duration;
+        metrics.sampleIndex = (metrics.sampleIndex + 1) % metrics.samples.length;
+        metrics.sampleCount = Math.min(metrics.sampleCount + 1, metrics.samples.length);
+        metrics.frames += 1;
+        var elapsed = finishedAt - metrics.windowStartedAt;
+        if (elapsed < 1000) {
+            return;
+        }
+        var values = metrics.samples.slice(0, metrics.sampleCount).sort(function (a, b) { return a - b; });
+        var total = values.reduce(function (sum, value) { return sum + value; }, 0);
+        metrics.fps = Math.round(metrics.frames * 1000 / Math.max(1, elapsed) * 10) / 10;
+        metrics.averageRenderMs = Math.round(total / Math.max(1, values.length) * 1000) / 1000;
+        metrics.p95RenderMs = Math.round(values[Math.min(values.length - 1, Math.floor(values.length * 0.95))] * 1000) / 1000;
+        metrics.maxRenderMs = Math.round(values[values.length - 1] * 1000) / 1000;
+        metrics.frames = 0;
+        metrics.windowStartedAt = finishedAt;
+    };
+
+    RoomClient.prototype.getRenderState = function (now) {
+        now = now || this.currentFrameNow || performance.now();
         if (this.freezeState && now < this.freezeUntil) {
             return this.freezeState;
         }
@@ -2661,21 +3047,40 @@
         return this.state;
     };
 
-    RoomClient.prototype.getShakeOffset = function () {
-        var now = performance.now();
-        if (now >= this.shakeUntil || !this.shakeDuration) {
-            return { x: 0, y: 0 };
+    RoomClient.prototype.addTrauma = function (amount) {
+        this.trauma = Math.min(1.0, (this.trauma || 0) + amount);
+    };
+
+    RoomClient.prototype.getShakeOffset = function (now) {
+        now = now || this.currentFrameNow || performance.now();
+        var dt = this.lastShakeNow ? Math.min(0.1, (now - this.lastShakeNow) / 1000) : 0.016;
+        this.lastShakeNow = now;
+        if (this.trauma > 0) {
+            this.trauma = Math.max(0, this.trauma - dt * 1.35);
         }
-        var progress = clamp((now - this.shakeStartedAt) / this.shakeDuration, 0, 1);
-        var fade = 1 - progress;
+        var shake = (this.trauma || 0) * (this.trauma || 0);
+        var baseShakeX = 0;
+        var baseShakeY = 0;
+        if (now < this.shakeUntil && this.shakeDuration) {
+            var progress = clamp((now - this.shakeStartedAt) / this.shakeDuration, 0, 1);
+            var fade = 1 - progress;
+            baseShakeX = (Math.random() - 0.5) * this.shakePower * fade;
+            baseShakeY = (Math.random() - 0.5) * this.shakePower * fade;
+        }
+        if (shake > 0.001) {
+            var freq = now * 0.045;
+            var traumaMax = 24;
+            baseShakeX += (Math.sin(freq * 1.1) + Math.cos(freq * 1.7)) * 0.5 * traumaMax * shake;
+            baseShakeY += (Math.cos(freq * 1.3) + Math.sin(freq * 1.9)) * 0.5 * traumaMax * shake;
+        }
         return {
-            x: (Math.random() - 0.5) * this.shakePower * fade,
-            y: (Math.random() - 0.5) * this.shakePower * fade
+            x: baseShakeX,
+            y: baseShakeY
         };
     };
 
-    RoomClient.prototype.drawScreenFlash = function () {
-        var now = performance.now();
+    RoomClient.prototype.drawScreenFlash = function (now) {
+        now = now || this.currentFrameNow || performance.now();
         if (now >= this.flashUntil || !this.flashDuration) {
             return;
         }
@@ -2687,11 +3092,11 @@
         this.ctx.restore();
     };
 
-    RoomClient.prototype.drawCinematicBanner = function () {
+    RoomClient.prototype.drawCinematicBanner = function (now) {
         if (!this.banner) {
             return;
         }
-        var now = performance.now();
+        now = now || this.currentFrameNow || performance.now();
         var age = now - this.banner.startedAt;
         if (age > this.banner.duration) {
             this.banner = null;
@@ -2721,11 +3126,11 @@
         ctx.restore();
     };
 
-    RoomClient.prototype.drawComboOverlay = function () {
+    RoomClient.prototype.drawComboOverlay = function (now) {
         if (!this.combo.count || this.combo.count < 3) {
             return;
         }
-        var now = performance.now();
+        now = now || this.currentFrameNow || performance.now();
         if (now > this.combo.pulseUntil) {
             return;
         }
@@ -2748,11 +3153,11 @@
         ctx.restore();
     };
 
-    RoomClient.prototype.drawDropFlights = function () {
+    RoomClient.prototype.drawDropFlights = function (now) {
         if (!this.dropFlights.length) {
             return;
         }
-        var now = performance.now();
+        now = now || this.currentFrameNow || performance.now();
         var ctx = this.ctx;
         var keep = [];
         for (var i = 0; i < this.dropFlights.length; i += 1) {
@@ -2804,12 +3209,12 @@
         this.dropFlights = keep;
     };
 
-    RoomClient.prototype.drawBossKillSummary = function () {
+    RoomClient.prototype.drawBossKillSummary = function (now) {
         var summary = this.bossKillSummary;
         if (!summary) {
             return;
         }
-        var now = performance.now();
+        now = now || this.currentFrameNow || performance.now();
         var age = now - summary.startedAt;
         if (age > summary.duration) {
             if (summary.id) {
@@ -2889,12 +3294,12 @@
         ctx.restore();
     };
 
-    RoomClient.prototype.drawSkinCeremony = function () {
+    RoomClient.prototype.drawSkinCeremony = function (now) {
         var ceremony = this.skinCeremony;
         if (!ceremony || !ceremony.skin) {
             return;
         }
-        var now = performance.now();
+        now = now || this.currentFrameNow || performance.now();
         var age = now - ceremony.startedAt;
         if (age > ceremony.duration) {
             this.skinCeremony = null;
@@ -3005,11 +3410,126 @@
             this.ctx.fillStyle = "#082f49";
             this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
         }
+        this.drawAmbientWater();
+    };
+
+    RoomClient.prototype.drawAmbientWater = function () {
+        var ctx = this.ctx;
+        var now = this.currentFrameWallNow || Date.now();
+        var w = this.canvas.width;
+        var h = this.canvas.height;
+        var topGlow = ctx.createLinearGradient(0, 0, 0, h * 0.4);
+        topGlow.addColorStop(0, "rgba(12, 74, 110, 0.32)");
+        topGlow.addColorStop(1, "rgba(8, 47, 73, 0)");
+        ctx.fillStyle = topGlow;
+        ctx.fillRect(0, 0, w, h * 0.42);
+
+        var floorGlow = ctx.createLinearGradient(0, h * 0.6, 0, h);
+        floorGlow.addColorStop(0, "rgba(8, 47, 73, 0)");
+        floorGlow.addColorStop(1, "rgba(2, 6, 23, 0.42)");
+        ctx.fillStyle = floorGlow;
+        ctx.fillRect(0, h * 0.58, w, h * 0.42);
+
+        if (this.causticRays && this.causticRays.length) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            for (var r = 0; r < this.causticRays.length; r += 1) {
+                var ray = this.causticRays[r];
+                var rayX = (ray.x * w + Math.sin(now * 0.0008 * ray.speed + r) * 35) % (w + 120) - 60;
+                var rayAlpha = ray.alpha * (0.7 + 0.3 * Math.sin(now * 0.0012 * ray.speed + r));
+                ctx.save();
+                ctx.translate(rayX, 0);
+                ctx.rotate(ray.tilt);
+                var rayGrad = ctx.createLinearGradient(0, 0, ray.width * 0.8, h * 0.9);
+                rayGrad.addColorStop(0, "rgba(186, 230, 253, " + (rayAlpha * 1.5).toFixed(3) + ")");
+                rayGrad.addColorStop(0.35, "rgba(56, 189, 248, " + rayAlpha.toFixed(3) + ")");
+                rayGrad.addColorStop(1, "rgba(14, 165, 233, 0)");
+                ctx.fillStyle = rayGrad;
+                ctx.beginPath();
+                ctx.moveTo(-ray.width * 0.25, 0);
+                ctx.lineTo(ray.width * 0.8, 0);
+                ctx.lineTo(ray.width * 2.2, h);
+                ctx.lineTo(-ray.width * 0.8, h);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            }
+            ctx.restore();
+        }
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        for (var i = 0; i < this.currentBands.length; i += 1) {
+            var band = this.currentBands[i];
+            var phaseX = (band.x * w + (now * band.speed * 0.04)) % (w + 180) - 90;
+            var phaseY = (band.y * h + Math.sin(now / 1600 + i) * 18) % (h + 60);
+            ctx.save();
+            ctx.translate(phaseX, phaseY);
+            ctx.rotate(band.tilt);
+            var bandGradient = ctx.createLinearGradient(-w * band.width, 0, w * band.width, 0);
+            bandGradient.addColorStop(0, "rgba(" + band.hue + ",0)");
+            bandGradient.addColorStop(0.5, "rgba(" + band.hue + "," + band.alpha.toFixed(3) + ")");
+            bandGradient.addColorStop(1, "rgba(" + band.hue + ",0)");
+            ctx.fillStyle = bandGradient;
+            ctx.fillRect(-w * band.width, -h * band.height * 0.5, w * band.width * 2, h * band.height);
+            ctx.restore();
+        }
+        ctx.restore();
+
+        ctx.save();
+        for (var b = 0; b < this.waterBubbles.length; b += 1) {
+            var bubble = this.waterBubbles[b];
+            var px = (bubble.x * w + Math.sin(now / bubble.wobble + bubble.offset) * 12 + now * bubble.drift * 0.002) % (w + 24);
+            var py = (h + bubble.y * h - now * bubble.speed * 0.03) % (h + 40);
+            if (px < -16) {
+                px += w + 24;
+            }
+            if (py < -20) {
+                py += h + 40;
+            }
+            ctx.globalAlpha = bubble.alpha;
+            ctx.strokeStyle = "rgba(226, 232, 240, 0.9)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(px, py, bubble.radius, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.globalAlpha = bubble.alpha * 0.38;
+            ctx.fillStyle = "#e0f2fe";
+            ctx.beginPath();
+            ctx.arc(px + bubble.radius * 0.28, py - bubble.radius * 0.32, Math.max(0.7, bubble.radius * 0.24), 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
+
+        if (this.planktons && this.planktons.length) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            for (var pIdx = 0; pIdx < this.planktons.length; pIdx += 1) {
+                var pObj = this.planktons[pIdx];
+                var plX = (pObj.x * w + Math.sin(now * pObj.driftSpeed + pObj.offset) * 20) % w;
+                var plY = (pObj.y * h + Math.cos(now * pObj.driftSpeed * 0.7 + pObj.offset) * 15) % h;
+                if (plX < 0) plX += w;
+                if (plY < 0) plY += h;
+                var plAlpha = 0.25 + 0.35 * Math.sin(now * pObj.pulseSpeed + pObj.offset);
+                ctx.fillStyle = pObj.color + plAlpha.toFixed(3) + ")";
+                ctx.beginPath();
+                ctx.arc(plX, plY, pObj.radius, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+        this.drawWaterRipples(now);
     };
 
     RoomClient.prototype.drawFish = function () {
         var ctx = this.ctx;
         var fish = this.state.fish || [];
+        var wallNow = this.currentFrameWallNow || Date.now();
+        var serverNow = this.currentServerNow || (this.state.serverTime || wallNow);
+        var frameTick = Math.floor(wallNow / 120);
+        var elitePulse = 0.5 + Math.sin(wallNow / 120) * 0.5;
+        var elapsed = this.lastStateReceivedAt ? (performance.now() - this.lastStateReceivedAt) : 0;
+        var ratio = Math.min(2.0, Math.max(0, elapsed / 40));
         for (var i = 0; i < fish.length; i += 1) {
             var item = fish[i];
             var size = FISH_SIZE[item.type];
@@ -3017,15 +3537,51 @@
             if (!size || !image) {
                 continue;
             }
-            var frame = Math.floor(Date.now() / 120) % (size.frames || 4);
+            var frame = frameTick % (size.frames || 4);
             var drawW = size.drawW || size.w;
             var drawH = size.drawH || size.h;
+            if (
+                item.x + drawW / 2 < -36 ||
+                item.x - drawW / 2 > this.canvas.width + 36 ||
+                item.y + drawH / 2 < -36 ||
+                item.y - drawH / 2 > this.canvas.height + 36
+            ) {
+                continue;
+            }
             var rogueTarget = item.rarity === "rogue_elite" || item.rarity === "rogue_chest";
+            var rarity = item.rarity || "normal";
+            var trailAlpha = rarity === "boss" ? 0.22 : (rogueTarget ? 0.18 : 0.1);
+            var trailLength = drawW * (rarity === "boss" ? 0.9 : (rogueTarget ? 0.7 : 0.52));
+            var accentColor = rarity === "boss" ? "251,146,60" : (rogueTarget ? "250,204,21" : "125,211,252");
+            var swimPhase = wallNow * 0.0055 * (item.speed || 1) + (item.id ? (item.id.charCodeAt(item.id.length - 1) || 0) : 0);
+            var swimWiggle = Math.sin(swimPhase) * (rarity === "boss" ? 2.2 : 4.2);
+            var isHitFlashing = item.damageFlashUntil && item.damageFlashUntil > serverNow;
+            var drawX = item.x + Math.cos(item.rotate * Math.PI / 180) * item.speed * ratio;
+            var drawY = item.y + Math.sin(item.rotate * Math.PI / 180) * item.speed * ratio;
             ctx.save();
-            ctx.translate(item.x, item.y);
-            ctx.rotate(item.rotate * Math.PI / 180);
+            ctx.translate(drawX, drawY);
+            ctx.rotate((item.rotate + swimWiggle) * Math.PI / 180);
+            if (isHitFlashing) {
+                ctx.scale(1.08, 0.92);
+            }
+            ctx.globalAlpha = 0.22;
+            ctx.fillStyle = "rgba(2, 6, 23, 0.62)";
+            ctx.beginPath();
+            ctx.ellipse(drawW * 0.08, drawH * 0.18, drawW * 0.42, drawH * 0.2, 0, 0, Math.PI * 2);
+            ctx.fill();
+            var wake = ctx.createLinearGradient(-trailLength, 0, drawW * 0.12, 0);
+            wake.addColorStop(0, "rgba(" + accentColor + ",0)");
+            wake.addColorStop(0.55, "rgba(" + accentColor + "," + trailAlpha.toFixed(3) + ")");
+            wake.addColorStop(1, "rgba(255,255,255,0)");
+            ctx.globalCompositeOperation = "lighter";
+            ctx.globalAlpha = trailAlpha;
+            ctx.fillStyle = wake;
+            ctx.beginPath();
+            ctx.ellipse(-drawW * 0.12, 0, trailLength, drawH * 0.18, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalCompositeOperation = "source-over";
+            ctx.globalAlpha = 1;
             if (rogueTarget) {
-                var elitePulse = 0.5 + Math.sin(Date.now() / 120) * 0.5;
                 ctx.globalCompositeOperation = "lighter";
                 ctx.globalAlpha = 0.34 + elitePulse * 0.22;
                 ctx.strokeStyle = "#facc15";
@@ -3047,10 +3603,23 @@
                 ctx.globalAlpha = 1;
                 ctx.globalCompositeOperation = "source-over";
             }
+            if (rarity !== "boss") {
+                ctx.globalAlpha = 0.18;
+                ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
+                ctx.fillRect(-drawW * 0.42, -drawH * 0.1, drawW * 0.28, drawH * 0.08);
+                ctx.globalAlpha = 1;
+            }
             ctx.drawImage(image, 0, frame * size.h, size.w, size.h, -drawW / 2, -drawH / 2, drawW, drawH);
+            if (isHitFlashing) {
+                ctx.save();
+                ctx.globalCompositeOperation = "source-atop";
+                ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+                ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+                ctx.restore();
+            }
             if (item.rarity === "boss" && Number(item.phase) >= 2) {
                 var phase = Number(item.phase) || 1;
-                var pulse = 0.55 + Math.sin(Date.now() / (phase >= 3 ? 110 : 160)) * 0.22;
+                var pulse = 0.55 + Math.sin(wallNow / (phase >= 3 ? 110 : 160)) * 0.22;
                 ctx.globalAlpha = phase >= 3 ? 0.62 : 0.42;
                 ctx.strokeStyle = phase >= 3 ? "#fb7185" : "#fde68a";
                 ctx.lineWidth = phase >= 3 ? 6 : 4;
@@ -3062,7 +3631,7 @@
                 ctx.shadowBlur = 0;
                 ctx.globalAlpha = 1;
             }
-            if (item.rarity === "boss" && item.surgeUntil > (this.state.serverTime || 0)) {
+            if (item.rarity === "boss" && item.surgeUntil > serverNow) {
                 ctx.globalAlpha = 0.72;
                 ctx.strokeStyle = "#67e8f9";
                 ctx.lineWidth = 5;
@@ -3073,12 +3642,12 @@
                 ctx.stroke();
                 ctx.shadowBlur = 0;
             }
-            if (item.rarity === "boss" && item.damageFlashUntil > (this.state.serverTime || 0)) {
+            if (item.rarity === "boss" && item.damageFlashUntil > serverNow) {
                 ctx.globalAlpha = 0.34;
                 ctx.fillStyle = "#ffffff";
                 ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
             }
-            if (rogueTarget && item.damageFlashUntil > (this.state.serverTime || 0)) {
+            if (rogueTarget && item.damageFlashUntil > serverNow) {
                 ctx.globalAlpha = 0.42;
                 ctx.fillStyle = "#fff7ad";
                 ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
@@ -3218,6 +3787,80 @@
         ctx.restore();
     };
 
+    RoomClient.prototype.getLockedTargetFish = function () {
+        if (!this.lockedTargetFishId || !this.state || !this.state.fish) {
+            return null;
+        }
+        for (var i = 0; i < this.state.fish.length; i += 1) {
+            var f = this.state.fish[i];
+            if (f.id === this.lockedTargetFishId) {
+                return f;
+            }
+        }
+        this.lockedTargetFishId = null;
+        return null;
+    };
+
+    RoomClient.prototype.drawLockOnTarget = function (now) {
+        var target = this.getLockedTargetFish();
+        if (!target) {
+            return;
+        }
+        var me = this.getMe();
+        if (!me) {
+            return;
+        }
+        var ctx = this.ctx;
+        var startX = me.x;
+        var startY = me.y;
+        var endX = target.x;
+        var endY = target.y;
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.strokeStyle = "rgba(244, 63, 94, 0.78)";
+        ctx.lineWidth = 2;
+        ctx.shadowColor = "#f43f5e";
+        ctx.shadowBlur = 10;
+        var dashOffset = (now * 0.04) % 24;
+        ctx.setLineDash([8, 6]);
+        ctx.lineDashOffset = -dashOffset;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        var size = FISH_SIZE[target.type] || { w: 80, h: 80 };
+        var reticleRadius = Math.max(32, Math.max(size.w || 60, size.h || 60) * 0.6);
+        var rotAngle = now * 0.003;
+
+        ctx.translate(endX, endY);
+        ctx.rotate(rotAngle);
+        ctx.strokeStyle = "#f43f5e";
+        ctx.lineWidth = 2.5;
+        ctx.shadowColor = "#f43f5e";
+        ctx.shadowBlur = 16;
+        for (var k = 0; k < 4; k += 1) {
+            ctx.save();
+            ctx.rotate(k * Math.PI * 0.5);
+            ctx.beginPath();
+            ctx.arc(0, 0, reticleRadius, -0.3, 0.3);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(reticleRadius - 6, 0);
+            ctx.lineTo(reticleRadius + 8, 0);
+            ctx.stroke();
+            ctx.restore();
+        }
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(0, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+    };
+
     RoomClient.prototype.drawBullets = function () {
         var ctx = this.ctx;
         var image = this.images.bullet;
@@ -3225,35 +3868,65 @@
             return;
         }
         var bullets = this.state.bullets || [];
+        var elapsed = this.lastStateReceivedAt ? (performance.now() - this.lastStateReceivedAt) : 0;
+        var ratio = Math.min(2.0, Math.max(0, elapsed / 40));
         for (var i = 0; i < bullets.length; i += 1) {
             var bullet = bullets[i];
             var size = BULLET_SIZE[bullet.type];
             if (!size) {
                 continue;
             }
+            if (
+                bullet.x + size.w < -48 ||
+                bullet.x - size.w > this.canvas.width + 48 ||
+                bullet.y + size.h < -48 ||
+                bullet.y - size.h > this.canvas.height + 48
+            ) {
+                continue;
+            }
             var owner = this.findPlayer(bullet.ownerId);
-            var color = bullet.ownerColor || (owner ? owner.color : "#f8fafc");
+            var isFever = this.feverActiveUntil && performance.now() < this.feverActiveUntil && (bullet.ownerId === this.playerId);
+            var color = isFever ? "#facc15" : (bullet.ownerColor || (owner ? owner.color : "#f8fafc"));
+            var drawX = bullet.x + Math.sin(bullet.rotate * Math.PI / 180) * bullet.speed * ratio;
+            var drawY = bullet.y - Math.cos(bullet.rotate * Math.PI / 180) * bullet.speed * ratio;
             ctx.save();
-            ctx.translate(bullet.x, bullet.y);
+            ctx.translate(drawX, drawY);
             ctx.rotate(bullet.rotate * Math.PI / 180);
-            ctx.globalAlpha = 0.9;
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 7;
+            ctx.globalCompositeOperation = "lighter";
+            var tailLength = size.h + 28 + (bullet.type || 1) * 3 + (isFever ? 18 : 0);
+            var cometGrad = ctx.createLinearGradient(0, size.h / 2 + tailLength, 0, size.h / 2 - 4);
+            cometGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
+            cometGrad.addColorStop(0.4, colorWithAlpha(color, isFever ? 0.75 : 0.45));
+            cometGrad.addColorStop(0.9, colorWithAlpha(color, 0.95));
+            cometGrad.addColorStop(1, "#ffffff");
+            ctx.fillStyle = cometGrad;
+            ctx.beginPath();
+            ctx.moveTo(0, size.h / 2 + tailLength);
+            ctx.lineTo(-size.w * (isFever ? 0.7 : 0.45), size.h / 2);
+            ctx.lineTo(size.w * (isFever ? 0.7 : 0.45), size.h / 2);
+            ctx.closePath();
+            ctx.fill();
+
+            if (isFever) {
+                ctx.strokeStyle = "rgba(253, 224, 71, 0.8)";
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(-size.w * 0.35, size.h / 2 + 10);
+                ctx.lineTo(-size.w * 0.35, -size.h * 0.5);
+                ctx.moveTo(size.w * 0.35, size.h / 2 + 10);
+                ctx.lineTo(size.w * 0.35, -size.h * 0.5);
+                ctx.stroke();
+            }
+
+            ctx.fillStyle = "#ffffff";
             ctx.shadowColor = color;
-            ctx.shadowBlur = 18;
+            ctx.shadowBlur = isFever ? 28 : 18;
             ctx.beginPath();
-            ctx.moveTo(0, size.h / 2 + 34);
-            ctx.lineTo(0, size.h / 2 + 4);
-            ctx.stroke();
-            ctx.globalAlpha = 1;
-            ctx.fillStyle = color;
-            ctx.beginPath();
-            ctx.arc(0, size.h / 2 + 2, 6, 0, Math.PI * 2);
+            ctx.arc(0, size.h / 2 - 2, isFever ? 6 : 4, 0, Math.PI * 2);
             ctx.fill();
             ctx.shadowBlur = 0;
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 2;
-            ctx.strokeRect(-size.w / 2 - 2, -size.h / 2 - 2, size.w + 4, size.h + 4);
+            ctx.globalCompositeOperation = "source-over";
+
             ctx.drawImage(image, size.x, size.y, size.w, size.h, -size.w / 2, -size.h / 2, size.w, size.h);
             ctx.restore();
         }
@@ -3262,8 +3935,8 @@
     RoomClient.prototype.drawHitEvents = function () {
         var ctx = this.ctx;
         var events = this.state.recentEvents || [];
-        var now = this.state.serverTime || Date.now();
-        var start = Math.max(0, events.length - 36);
+        var now = this.currentServerNow || (this.state.serverTime || Date.now());
+        var start = Math.max(0, events.length - 28);
         for (var i = start; i < events.length; i += 1) {
             var event = events[i];
             var age = now - event.at;
@@ -3488,6 +4161,38 @@
         ctx.save();
         ctx.globalAlpha = alpha;
         var rogueTelegraph = event.type === "rogue_event_warning" || event.type === "rogue_elite_spawn";
+        var isBossAlert = event.type === "boss_warning" || event.type === "boss_phase";
+        if (isBossAlert) {
+            var barH = 14;
+            var w = this.canvas.width;
+            var h = this.canvas.height;
+            var stripeOffset = (age * 0.08) % 24;
+            ctx.save();
+            ctx.fillStyle = "rgba(239, 68, 68, " + (0.28 * alpha).toFixed(3) + ")";
+            ctx.fillRect(0, 0, w, h);
+            ctx.fillStyle = "#ef4444";
+            ctx.fillRect(0, 0, w, barH);
+            ctx.fillRect(0, h - barH, w, barH);
+            ctx.fillStyle = "#0f172a";
+            for (var bx = -24 + stripeOffset; bx < w + 24; bx += 28) {
+                ctx.beginPath();
+                ctx.moveTo(bx, 0);
+                ctx.lineTo(bx + 12, 0);
+                ctx.lineTo(bx + 4, barH);
+                ctx.lineTo(bx - 8, barH);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.moveTo(bx, h - barH);
+                ctx.lineTo(bx + 12, h - barH);
+                ctx.lineTo(bx + 4, h);
+                ctx.lineTo(bx - 8, h);
+                ctx.closePath();
+                ctx.fill();
+            }
+            ctx.restore();
+        }
         ctx.lineWidth = event.type === "boss_phase" ? 5 : (rogueTelegraph ? 4 : 3);
         ctx.strokeStyle = rogueTelegraph ? "#facc15" : (phase >= 3 ? "#fb7185" : "#f97316");
         ctx.fillStyle = rogueTelegraph ? "rgba(167, 139, 250, .16)" : (phase >= 3 ? "rgba(251, 113, 133, .14)" : "rgba(251, 191, 36, .12)");
@@ -3585,7 +4290,385 @@
         ctx.restore();
     };
 
+    RoomClient.prototype.addWebBurst = function (x, y, level, color) {
+        level = clamp(Number(level) || 1, 1, 7);
+        var size = WEB_SIZE[level] || WEB_SIZE[1];
+        this.activeWebs.push({
+            x: Number(x) || 0,
+            y: Number(y) || 0,
+            level: level,
+            size: size,
+            color: color || "#38bdf8",
+            startedAt: performance.now(),
+            duration: 460
+        });
+        if (this.activeWebs.length > 40) {
+            this.activeWebs.shift();
+        }
+    };
+
+    RoomClient.prototype.drawActiveWebs = function (now) {
+        var ctx = this.ctx;
+        var image = this.images.web;
+        if (!this.activeWebs || !this.activeWebs.length) {
+            return;
+        }
+        for (var i = this.activeWebs.length - 1; i >= 0; i -= 1) {
+            var web = this.activeWebs[i];
+            var age = now - web.startedAt;
+            if (age >= web.duration) {
+                this.activeWebs.splice(i, 1);
+                continue;
+            }
+            var p = age / web.duration;
+            var scale = p < 0.25 ? (Math.sin(p / 0.25 * Math.PI * 0.5) * 1.15) : (1.15 - (p - 0.25) / 0.75 * 0.15);
+            var alpha = p < 0.6 ? 1 : Math.max(0, (1 - p) / 0.4);
+            ctx.save();
+            ctx.translate(web.x, web.y);
+            ctx.scale(scale, scale);
+            ctx.globalAlpha = alpha * 0.95;
+            if (image && web.size) {
+                ctx.drawImage(
+                    image,
+                    web.size.x,
+                    web.size.y,
+                    web.size.w,
+                    web.size.h,
+                    -web.size.w / 2,
+                    -web.size.h / 2,
+                    web.size.w,
+                    web.size.h
+                );
+            }
+            ctx.globalCompositeOperation = "lighter";
+            ctx.strokeStyle = web.color;
+            ctx.lineWidth = Math.max(1, 4 * (1 - p));
+            ctx.shadowColor = web.color;
+            ctx.shadowBlur = 16 * (1 - p);
+            ctx.beginPath();
+            ctx.arc(0, 0, (web.size.w / 2) * (0.8 + p * 0.45), 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+        }
+    };
+
+    RoomClient.prototype.addCoinFlightBurst = function (event) {
+        if (!event) {
+            return;
+        }
+        var value = getEventValue(event);
+        if (value <= 0) {
+            return;
+        }
+        var own = event.playerId === this.playerId;
+        var player = this.findPlayer(event.playerId);
+        var targetX = player ? player.x : (this.canvas.width / 2);
+        var targetY = player ? player.y : (this.canvas.height - 25);
+        var startX = Number(event.x) || (this.canvas.width / 2);
+        var startY = Number(event.y) || (this.canvas.height / 2);
+        var isBoss = event.type === "boss_kill";
+        var isElite = event.type === "rogue_elite_kill";
+        var coinImageKey = (value >= 50 || isBoss || isElite) ? "coinAni2" : "coinAni1";
+        var count = isBoss ? 26 : (isElite ? 16 : clamp(Math.floor(value / 35) + 3, 4, 12));
+        var now = performance.now();
+
+        for (var i = 0; i < count; i += 1) {
+            var angle = Math.random() * Math.PI * 2;
+            var dist = (isBoss ? 40 : 20) + Math.random() * (isBoss ? 110 : 60);
+            var burstX = startX + Math.cos(angle) * dist;
+            var burstY = startY + Math.sin(angle) * dist - 8;
+            var midX = (burstX + targetX) / 2 + (Math.random() - 0.5) * 160;
+            var midY = Math.min(burstY, targetY) - 40 - Math.random() * 90;
+
+            this.activeCoins.push({
+                startX: startX,
+                startY: startY,
+                burstX: burstX,
+                burstY: burstY,
+                ctrlX: midX,
+                ctrlY: midY,
+                targetX: targetX,
+                targetY: targetY,
+                coinImageKey: coinImageKey,
+                startedAt: now + i * 20,
+                duration: 720 + Math.random() * 160,
+                frameOffset: Math.floor(Math.random() * 10),
+                isOwn: own
+            });
+        }
+        if (this.activeCoins.length > 150) {
+            this.activeCoins.splice(0, this.activeCoins.length - 150);
+        }
+    };
+
+    RoomClient.prototype.drawActiveCoins = function (now) {
+        var ctx = this.ctx;
+        if (!this.activeCoins || !this.activeCoins.length) {
+            return;
+        }
+        for (var i = this.activeCoins.length - 1; i >= 0; i -= 1) {
+            var coin = this.activeCoins[i];
+            if (now < coin.startedAt) {
+                continue;
+            }
+            var age = now - coin.startedAt;
+            if (age >= coin.duration) {
+                this.activeCoins.splice(i, 1);
+                continue;
+            }
+            var p = age / coin.duration;
+            var curX = 0;
+            var curY = 0;
+            var scale = 0.9;
+            var alpha = 1;
+
+            if (p < 0.26) {
+                var burstP = p / 0.26;
+                var ease = Math.sin(burstP * Math.PI * 0.5);
+                curX = coin.startX + (coin.burstX - coin.startX) * ease;
+                curY = coin.startY + (coin.burstY - coin.startY) * ease;
+                scale = 0.5 + 0.55 * ease;
+            } else {
+                var flyP = (p - 0.26) / 0.74;
+                var t = flyP * flyP;
+                var oneMinusT = 1 - t;
+                curX = oneMinusT * oneMinusT * coin.burstX + 2 * oneMinusT * t * coin.ctrlX + t * t * coin.targetX;
+                curY = oneMinusT * oneMinusT * coin.burstY + 2 * oneMinusT * t * coin.ctrlY + t * t * coin.targetY;
+                scale = 1.05 - 0.35 * flyP;
+                if (flyP > 0.85) {
+                    alpha = Math.max(0, (1 - flyP) / 0.15);
+                }
+            }
+
+            var image = this.images[coin.coinImageKey];
+            ctx.save();
+            ctx.translate(curX, curY);
+            ctx.scale(scale, scale);
+            ctx.globalAlpha = alpha;
+            if (image) {
+                var frame = Math.floor((now / 65 + coin.frameOffset) % 10);
+                var frameH = 60;
+                var frameW = 60;
+                ctx.drawImage(
+                    image,
+                    0,
+                    frame * frameH,
+                    frameW,
+                    frameH,
+                    -frameW / 2,
+                    -frameH / 2,
+                    frameW,
+                    frameH
+                );
+            } else {
+                ctx.fillStyle = "#facc15";
+                ctx.beginPath();
+                ctx.arc(0, 0, 12, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+    };
+
+    RoomClient.prototype.addSpringPopup = function (event) {
+        if (!event) {
+            return;
+        }
+        var text = "";
+        var isCrit = false;
+        var color = "#fde68a";
+        var own = event.playerId === this.playerId;
+        if (event.type === "boss_hit") {
+            text = (event.playerName || "玩家") + " -" + event.damage;
+            color = "#fed7aa";
+        } else if (event.type === "boss_mvp") {
+            text = "MVP +" + event.reward;
+            color = "#f3e8ff";
+            isCrit = true;
+        } else if (event.type === "boss_drop") {
+            text = (event.dropName || "稀有掉落") + " +" + event.reward;
+            color = "#dcfce7";
+            isCrit = true;
+        } else if (event.type === "boss_kill") {
+            text = "BOSS击杀 +" + (event.reward || 0);
+            color = "#facc15";
+            isCrit = true;
+        } else if (event.type === "rogue_elite_kill") {
+            text = "强化宝箱 +" + (event.reward || 0);
+            color = "#facc15";
+            isCrit = true;
+        } else if (event.type === "rogue_elite_hit") {
+            text = "宝箱 -" + (event.damage || 0);
+            color = "#bae6fd";
+        } else {
+            var val = getEventValue(event);
+            if (val > 0) {
+                text = (own ? "+" : (event.playerName || "玩家") + " +") + val;
+                if (val >= 100) {
+                    isCrit = true;
+                }
+            }
+        }
+        if (!text) {
+            return;
+        }
+        this.activePopups.push({
+            x: Number(event.x) || (this.canvas.width / 2),
+            y: Number(event.y) || (this.canvas.height / 2),
+            text: text,
+            color: color,
+            isCrit: isCrit,
+            startedAt: performance.now(),
+            duration: isCrit ? 1200 : 900
+        });
+        if (this.activePopups.length > 30) {
+            this.activePopups.shift();
+        }
+    };
+
+    RoomClient.prototype.drawActivePopups = function (now) {
+        var ctx = this.ctx;
+        if (!this.activePopups || !this.activePopups.length) {
+            return;
+        }
+        for (var i = this.activePopups.length - 1; i >= 0; i -= 1) {
+            var popup = this.activePopups[i];
+            var age = now - popup.startedAt;
+            if (age >= popup.duration) {
+                this.activePopups.splice(i, 1);
+                continue;
+            }
+            var p = age / popup.duration;
+            var scale = 1.0;
+            if (p < 0.22) {
+                var enterP = p / 0.22;
+                scale = 0.3 + Math.sin(enterP * Math.PI * 0.5) * (popup.isCrit ? 1.05 : 0.85);
+            } else if (p < 0.42) {
+                var bounceP = (p - 0.22) / 0.2;
+                scale = (popup.isCrit ? 1.35 : 1.15) - bounceP * (popup.isCrit ? 0.25 : 0.15);
+            } else {
+                scale = popup.isCrit ? 1.1 : 1.0;
+            }
+            var alpha = p < 0.7 ? 1.0 : Math.max(0, (1 - p) / 0.3);
+            var offsetY = 28 + p * 38;
+
+            ctx.save();
+            ctx.translate(popup.x, popup.y - offsetY);
+            ctx.scale(scale, scale);
+            ctx.globalAlpha = alpha;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.font = popup.isCrit ? "900 24px Arial, 'Microsoft YaHei', sans-serif" : "bold 19px Arial, 'Microsoft YaHei', sans-serif";
+            ctx.strokeStyle = "rgba(2, 6, 23, 0.85)";
+            ctx.lineWidth = popup.isCrit ? 5 : 4;
+            ctx.strokeText(popup.text, 0, 0);
+            if (popup.isCrit) {
+                ctx.shadowColor = popup.color;
+                ctx.shadowBlur = 18;
+            }
+            ctx.fillStyle = popup.color;
+            ctx.fillText(popup.text, 0, 0);
+            ctx.restore();
+        }
+    };
+
+    RoomClient.prototype.addWaterRipple = function (x, y) {
+        this.waterRipples.push({
+            x: Number(x) || (this.canvas.width / 2),
+            y: Number(y) || (this.canvas.height / 2),
+            startedAt: performance.now(),
+            duration: 620
+        });
+        if (this.waterRipples.length > 20) {
+            this.waterRipples.shift();
+        }
+    };
+
+    RoomClient.prototype.drawWaterRipples = function (now) {
+        var ctx = this.ctx;
+        if (!this.waterRipples || !this.waterRipples.length) {
+            return;
+        }
+        for (var i = this.waterRipples.length - 1; i >= 0; i -= 1) {
+            var rip = this.waterRipples[i];
+            var age = now - rip.startedAt;
+            if (age >= rip.duration) {
+                this.waterRipples.splice(i, 1);
+                continue;
+            }
+            var p = age / rip.duration;
+            var radius = 8 + p * 68;
+            var alpha = Math.max(0, (1 - p) * 0.45);
+            ctx.save();
+            ctx.strokeStyle = "rgba(186, 230, 253, " + alpha.toFixed(3) + ")";
+            ctx.lineWidth = Math.max(1, 2.5 * (1 - p));
+            ctx.beginPath();
+            ctx.arc(rip.x, rip.y, radius, 0, Math.PI * 2);
+            ctx.stroke();
+            if (p > 0.15) {
+                var innerP = (p - 0.15) / 0.85;
+                ctx.strokeStyle = "rgba(125, 211, 252, " + ((1 - innerP) * 0.28).toFixed(3) + ")";
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.arc(rip.x, rip.y, radius * 0.62, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+    };
+
+    RoomClient.prototype.triggerFeverMode = function () {
+        var now = performance.now();
+        this.feverActiveUntil = now + 9000;
+        this.feverEnergy = 0;
+        this.addTrauma(0.55);
+        this.triggerFlash("250,204,21", 0.25, 400);
+        this.showBanner("🔥 狂暴时刻 FEVER TIME 🔥", "combo", 2200);
+        if (this.sound) {
+            this.sound.tone({ frequency: 620, endFrequency: 980, duration: 0.28, volume: 0.22, type: "sawtooth" });
+        }
+    };
+
+    RoomClient.prototype.drawFeverVignette = function (now) {
+        if (!this.feverActiveUntil || now >= this.feverActiveUntil) {
+            return;
+        }
+        var remain = this.feverActiveUntil - now;
+        var fade = remain < 1200 ? remain / 1200 : 1;
+        var pulse = (Math.sin(now * 0.008) + 1) / 2;
+        var ctx = this.ctx;
+        var w = this.canvas.width;
+        var h = this.canvas.height;
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        var grad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.38, w / 2, h / 2, Math.min(w, h) * 0.72);
+        grad.addColorStop(0, "rgba(250, 204, 21, 0)");
+        grad.addColorStop(0.7, "rgba(245, 158, 11, " + (0.15 * fade + 0.08 * pulse).toFixed(3) + ")");
+        grad.addColorStop(1, "rgba(239, 68, 68, " + (0.35 * fade + 0.15 * pulse).toFixed(3) + ")");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.strokeStyle = "rgba(250, 204, 21, " + (0.6 * fade).toFixed(3) + ")";
+        ctx.lineWidth = 4 + pulse * 3;
+        ctx.shadowColor = "#facc15";
+        ctx.shadowBlur = 20;
+        ctx.strokeRect(6, 6, w - 12, h - 12);
+
+        ctx.font = "900 18px Arial, 'Microsoft YaHei', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = "#facc15";
+        ctx.shadowBlur = 14;
+        ctx.fillText("⚡ 黄金狂暴时刻 " + Math.ceil(remain / 1000) + "s ⚡", w / 2, 42);
+
+        ctx.restore();
+    };
+
     RoomClient.prototype.drawSkinAura = function (player, skin, accentColor, glowColor, now) {
+        if (player.online === false) {
+            return;
+        }
         var ctx = this.ctx;
         var effect = skin.entranceEffect || "halo";
         var x = player.x;
@@ -3598,6 +4681,17 @@
         ctx.fillStyle = colorWithAlpha(glowColor, player.isYou ? 0.18 : 0.11);
         ctx.shadowColor = glowColor;
         ctx.shadowBlur = player.isYou ? 24 : 14;
+
+        if (!player.isYou) {
+            ctx.globalAlpha = 0.42;
+            ctx.lineWidth = 2;
+            ctx.shadowBlur = 6;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 38 + pulse * 3, 28 + pulse * 2, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+            return;
+        }
 
         if (effect === "pulse") {
             for (var p = 0; p < 3; p += 1) {
@@ -3668,6 +4762,9 @@
     RoomClient.prototype.drawPlayers = function () {
         var ctx = this.ctx;
         var players = this.state.players || [];
+        var frameNow = this.currentFrameNow || performance.now();
+        var wallNow = this.currentFrameWallNow || Date.now();
+        var serverNow = this.currentServerNow || (this.state.serverTime || wallNow);
         for (var i = 0; i < players.length; i += 1) {
             var player = players[i];
             if (player.isSpectator) {
@@ -3679,10 +4776,10 @@
             var skinImage = skin.assetPrefix ? this.images[skin.assetPrefix + level] : null;
             var image = skinImage || this.images["cannon" + level];
             var frameCount = skinImage ? clamp(Math.round(Number(skin.assetFrames) || 5), 1, 10) : 5;
-            var frame = player.recoilUntil > (this.state.serverTime || 0) ? Math.floor(Date.now() / 45) % frameCount : 0;
+            var frame = player.recoilUntil > serverNow ? Math.floor(wallNow / 45) % frameCount : 0;
             var accentColor = skin.accentColor || player.color || "#38bdf8";
             var glowColor = skin.glowColor || accentColor;
-            this.drawSkinAura(player, skin, accentColor, glowColor, performance.now());
+            this.drawSkinAura(player, skin, accentColor, glowColor, frameNow);
             ctx.save();
             ctx.fillStyle = player.color;
             ctx.globalAlpha = player.online === false ? 0.28 : (player.isYou ? 0.92 : 0.72);
@@ -3700,9 +4797,30 @@
             ctx.shadowBlur = 0;
             ctx.globalAlpha = 1;
             if (image && size) {
+                var isRecoil = player.recoilUntil > serverNow;
+                var recoilProgress = isRecoil ? clamp((player.recoilUntil - serverNow) / 140, 0, 1) : 0;
+                var recoilDist = Math.sin(recoilProgress * Math.PI) * (8 + level * 1.5);
                 ctx.translate(player.x, player.y);
                 ctx.rotate(player.rotate * Math.PI / 180);
-                ctx.drawImage(image, 0, frame * size.h, size.w, size.h, -size.w / 2, -size.h / 2, size.w, size.h);
+                ctx.drawImage(image, 0, frame * size.h, size.w, size.h, -size.w / 2, -size.h / 2 + recoilDist, size.w, size.h);
+                if (isRecoil && recoilProgress > 0.55) {
+                    ctx.save();
+                    ctx.globalCompositeOperation = "lighter";
+                    ctx.fillStyle = "#ffffff";
+                    ctx.shadowColor = accentColor;
+                    ctx.shadowBlur = 24;
+                    ctx.beginPath();
+                    ctx.arc(0, -size.h / 2 + recoilDist - 4, 10 + level * 1.5, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = accentColor;
+                    ctx.beginPath();
+                    ctx.moveTo(0, -size.h / 2 + recoilDist - 24 - level * 2);
+                    ctx.lineTo(-7, -size.h / 2 + recoilDist - 4);
+                    ctx.lineTo(7, -size.h / 2 + recoilDist - 4);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.restore();
+                }
                 if (!skinImage && skin.id && skin.id !== "classic") {
                     ctx.globalAlpha = 0.82;
                     ctx.strokeStyle = accentColor;
@@ -3785,6 +4903,8 @@
             }) : [],
             room: this.state ? this.state.room : null,
             rogueEvent: this.state ? this.state.rogueEvent : null,
+            bossEvent: this.state ? this.state.bossEvent : null,
+            eventPacing: this.getEventPacingState(),
             timedTide: this.state ? this.state.timedTide : null,
             tideEvents: this.state ? (this.state.recentEvents || []).filter(function (event) {
                 return event.type === "timed_tide_warning" || event.type === "timed_fish_tide" || event.type === "boss_fish_tide";
@@ -3833,6 +4953,14 @@
                 bgmTrack: this.music ? this.music.getTrack() : null,
                 bgmVolume: this.music ? this.music.getVolume() : null,
                 sfxVolume: this.sound ? this.sound.getVolume() : null
+            },
+            perf: {
+                targetFps: Math.round(1000 / this.renderFrameMs),
+                fps: this.perfMetrics ? this.perfMetrics.fps : 0,
+                averageRenderMs: this.perfMetrics ? this.perfMetrics.averageRenderMs : 0,
+                p95RenderMs: this.perfMetrics ? this.perfMetrics.p95RenderMs : 0,
+                maxRenderMs: this.perfMetrics ? this.perfMetrics.maxRenderMs : 0,
+                samples: this.perfMetrics ? this.perfMetrics.sampleCount : 0
             },
             fishCount: this.state ? this.state.fish.length : 0,
             fishTypes: this.state ? this.state.fish.map(function (fish) { return fish.type; }).slice(0, 24) : [],

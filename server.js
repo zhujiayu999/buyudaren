@@ -5635,6 +5635,7 @@ function makeSnapshot(roomState, currentPlayerId) {
             x: Math.round(fish.x * 10) / 10,
             y: Math.round(fish.y * 10) / 10,
             rotate: fish.rotate,
+            speed: fish.speed,
             score: fish.score,
             hp: fish.hp == null ? null : Math.round(Number(fish.hp) || 0),
             maxHp: fish.maxHp == null ? null : Math.round(Number(fish.maxHp) || 0),
@@ -5659,12 +5660,20 @@ function makeSnapshot(roomState, currentPlayerId) {
                 killEffectColor: skinFields.killEffectColor,
                 feedStyle: skinFields.feedStyle,
                 type: bullet.type,
+                speed: bullet.speed,
                 x: Math.round(bullet.x * 10) / 10,
                 y: Math.round(bullet.y * 10) / 10,
                 rotate: bullet.rotate
             };
         }),
         recentEvents: roomState.events.slice(-MAX_SNAPSHOT_EVENTS),
+        bossEvent: {
+            enabled: !!config.bossEnabled,
+            nextAt: roomState.bossNextSpawnAt || 0,
+            count: roomState.bossSpawnCount || 0,
+            activeTargets: getBossFishCount(roomState),
+            defeated: players.reduce((total, player) => total + (Number(player.bossKills) || 0), 0)
+        },
         timedTide: {
             enabled: !!config.timedTideEnabled,
             nextAt: roomState.timedTideNextAt || 0,

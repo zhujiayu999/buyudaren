@@ -24,8 +24,8 @@
         }
         #roomCanvas {
             display: block;
-            width: min(800px, 100vw, calc((100vh - 60px) * 4 / 3));
-            width: min(800px, 100vw, calc((100dvh - 60px) * 4 / 3));
+            width: min(1120px, 100vw, calc((100vh - 60px) * 4 / 3));
+            width: min(1120px, 100vw, calc((100dvh - 60px) * 4 / 3));
             height: auto;
             aspect-ratio: 4 / 3;
             margin: 30px auto;
@@ -429,6 +429,59 @@
             display: grid;
             gap: 6px;
             margin-top: 8px;
+        }
+        .event-pacing-head {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .event-pacing-head span {
+            min-width: 0;
+            overflow: hidden;
+            color: #93c5fd;
+            font-size: 11px;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .event-pacing-stats {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            margin-top: 7px;
+            padding: 6px 0;
+            border-top: 1px solid rgba(255, 255, 255, .12);
+            border-bottom: 1px solid rgba(255, 255, 255, .12);
+        }
+        .event-pacing-stat {
+            min-width: 0;
+            text-align: center;
+        }
+        .event-pacing-stat + .event-pacing-stat {
+            border-left: 1px solid rgba(255, 255, 255, .12);
+        }
+        .event-pacing-stat span,
+        .event-pacing-stat em {
+            display: block;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .event-pacing-stat span {
+            color: #cbd5e1;
+            font-size: 10px;
+        }
+        .event-pacing-stat b {
+            color: #fde68a;
+            font-size: 15px;
+        }
+        .event-pacing-stat em {
+            color: #94a3b8;
+            font-size: 10px;
+            font-style: normal;
+        }
+        .event-pacing-stat.active b,
+        .event-pacing-stat.active em {
+            color: #86efac;
         }
         .reward-feed-item,
         .reward-feed-empty {
@@ -1051,7 +1104,11 @@
 </aside>
 
 <aside id="rewardFeed" class="panel">
-    <strong>爆分</strong>
+    <div class="event-pacing-head">
+        <strong>战局节奏</strong>
+        <span id="eventPacingNext">等待房间状态</span>
+    </div>
+    <div id="eventPacingStats" class="event-pacing-stats"></div>
     <div id="rewardFeedList" class="reward-feed-list">
         <div class="reward-feed-empty">等待爆分</div>
     </div>

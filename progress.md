@@ -708,3 +708,62 @@ Original prompt: 改为二开最快能跑的 HTML5 版 sherryvs/fishJoy。Canvas
 - API 压测：临时房间 `perfrogue_1782800697073`，2 个 AI 跑 18 秒，快照事件数 `6`，AI 分别停留在 `rogueLevel=1`、XP `8/18` 与 `9/18`，未再出现肉鸽等级暴涨。
 - Playwright 真页面验证通过：截图 `C:\Users\27323\OneDrive\Desktop\项目\捕鱼\fishJoy-html5\output\pw-perf-rogue\shot-0.png`，状态 `output\pw-perf-rogue\state-0.json`；画面非空，玩家/AI 炮台可见，WS 正常。
 - 注意：当前后台归档接口需要管理员登录，本轮临时验证房间未强制归档；如大厅里看到 `perfrogue_*` / `pwperf_*` 测试房，可用管理员后台清理。
+
+## 2026-07-02 全链路回归测试
+- 目标：把静态语法、核心 API、同房实战、桌面/移动端 UI、后台管理页、历史战绩页全部重新跑一遍。
+- 静态检查通过：`node --check server.js`、`js/RoomClient.js`、`js/GameConfig.js`、`js/SoundManager.js`、`js/MusicManager.js` 全部通过。
+- HTML 内联脚本检查通过：`index.html`、`lobby.html`、`room.html`、`admin.html`、`room-history.html` 的内联脚本均通过 `new Function(...)` 语法校验。
+- API 全链路回归 `54/54` 通过：覆盖公共大厅/默认房间/排行榜/战绩、Admin owner+analyst 登录与权限、全局配置、房间统计与趋势、CSV 导出、账号注册登录改名、任务、商店购买与装备、口令房间、房间级配置、同房加人机、共享房间开局开炮、Boss/肉鸽/限时鱼潮事件、战绩落库与房间归档。
+- API 实战样本：`apiroom_1782966235737` / `pwd_1782966235737`，host 与 guest 各开炮 `7` 次；事件流包含 `rogue_choice`、`rogue_buff`、`timed_tide_warning`、`timed_fish_tide`、`boss_spawn`。
+- 桌面房间 UI 验证通过：`ui_smoke_1782964095` 在真实浏览器中完成“结算页 -> 新一局 -> 手动开炮 -> 加人机到 4 炮台满员”链路，确认四个炮台位（下/上/左/右）都能落位，满员后“加人机”按钮自动禁用。
+- 房间内 `render_game_to_text()` 与画面状态对齐：多人同房时能看到共享 `players / seatLayout / recentEvents / rogue / timedTide / bullets` 状态；BGM 切换后的 `localStorage['fishjoy_bgm_track']` 仍然正确。
+- 移动端 `390x844` 验证通过：顶部 HUD、房间侧栏、底部炮台操作条仍可用；账号面板会收纳成抽屉，不会压住主画布和底部操作区。
+- Admin UI 验证通过：使用 `owner / fishjoy-owner-2026` 登录后，配置、皮肤、运营、审计、房间统计面板均能展开，导出按钮“导出流水 / 导出购买 / 导出命中 / 导出审计 / 导出统计 / 导出趋势”均可见。
+- `room-history.html?roomId=ui_smoke_1782964095` 验证通过：能正常读取该房间最近战绩，左侧列表与右侧详情均能渲染。
+- 视觉抽查继续通过：复查既有真页面截图 `output/pw-bot-ok/shot-0.png`，画面非空，海底背景、玩家炮台、AI 炮台与标签正常可见。
+- 清理：大厅曾被历史测试房塞满到 `16` 个上限，本轮先归档一批闲置 `perfrogue_*`、`pwperf_*`、`rogue*`、`polishshotedge` 等残留测试房，再完成新一轮回归。
+- 当前服务监听：`http://127.0.0.1:8090/`，本轮检查时监听 PID `28208`。
+## 2026-07-02 性能剖析与同房手感优化
+- 目标：直接针对“卡顿”和“命中手感”做一轮带数据的性能剖析，场景使用 `perf_1782967252000`，1 真人 + 3 AI 同房同屏。
+- 结论：
+  - 前端原先把 Canvas 渲染限制在 `40fps`，即便绘制成本不高，画面也会明显偏肉。
+  - 同房模式下，其他玩家的 `hit` / `boss_hit` 也会触发本机抖屏，抢 Boss 或 AI 连发时体感很像“掉帧”。
+  - 渲染热区主要在 `drawPlayers()`，其次是 `drawFish()`；HUD 不是最重，但原先会重复写 DOM。
+- 已做优化（`js/RoomClient.js`）：
+  - 将前端渲染目标从 `40fps` 提到 `60fps`。
+  - 移除远端普通命中和远端 `boss_hit` 对本机的抖屏影响，只保留自己命中和房间级大事件反馈。
+  - 缓存本帧 `performance.now()/Date.now()/serverTime`，减少 `drawPlayers()`、`drawFish()`、`drawHitEvents()` 的重复取时。
+  - `drawFish()` 增加视口外裁剪；`drawBullets()` 增加视口外裁剪。
+  - `updateHud()` 改成缓存节点 + 仅值变更时写入。
+  - `updateRewardFeed()` 改成 dirty/expiry 驱动，不再每轮 render 都重建列表。
+- 验证：
+  - `node --check js/RoomClient.js` 通过。
+  - 真页验证：`window.room.renderFrameMs = 16.666...`，前端目标已是 60fps。
+  - 假事件验证：远端 `hit` 不再触发本机 `shake`；远端 `boss_hit` 不再触发本机 `shake`；自己强命中仍会触发 `shake`。
+  - Playwright console `error = 0`。
+- 页内 micro-bench（重载后、4 炮台场景）：
+  - `render()` 平均 `0.259ms`，P95 `0.7ms`
+  - `drawPlayers()` 平均 `0.415ms`，仍是主要热区
+  - `drawFish()` 平均 `0.009ms`
+  - `updateHud()` 平均 `0.002ms`
+  - `updateRewardFeed()` 平均 `0.005ms`
+- 下一步建议：
+  - 继续压 `drawPlayers()`，把其他玩家的光效做轻量版。
+  - 给 `render_game_to_text()` 增加一个轻量 `perf` 输出，方便以后调鱼量、AI 数量、Boss 特效时直接看数据。
+  - 单独再做一轮 Boss 战压测，重点看 `drawHitEvents()` 和 `drawSkinKillSpecial()` 在高事件量下的表现。
+
+## 2026-08-17 长期目标启动：战局节奏与性能可观测
+
+- 新请求：`C:\Users\27323\OneDrive\Desktop\项目\捕鱼 优化性能丰富玩法，你设定一个长期goal`。
+- 已设长期目标：持续把 `fishJoy-html5` 打磨成稳定、流畅、可扩展的多人捕鱼体验；性能维持可观测的 60fps 目标，玩法围绕 Boss、鱼潮、肉鸽、任务、皮肤与奖励逐步形成可重复循环，每轮都做真实浏览器回归。
+- 本轮玩法增强：右侧“爆分”区升级为“战局节奏”，显示本局首领/鱼潮/宝箱出现次数、活动状态、下一事件倒计时与最近战报。
+- 服务端快照新增 `bossEvent`，包含首领启用状态、下次刷新、本局生成数、活动目标数和已击败数；鱼潮/宝箱继续复用已有权威排程字段。
+- `render_game_to_text()` 新增 `bossEvent`、`eventPacing` 和 `perf`；性能字段包含目标帧率、实测 FPS、平均/P95/最大渲染耗时与样本数。
+- 性能优化：本机炮台继续保留完整皮肤动效；远端/AI 使用轻量身份光环；离线保留座位不再持续绘制动画光效。删除了两组已被后定义覆盖的旧 `updateHud()` / `updateRewardFeed()` 实现。
+- DOM 性能：战局节奏区使用签名缓存，只在秒级状态或计数变化时重建 3 个轻量节点。
+- 验证通过：`node --check server.js`、`node --check js/RoomClient.js`、`room.html` 内联脚本检查。
+- `develop-web-game` Playwright 客户端验证通过：真实开炮、Boss 命中、同房 WS 状态、结算态事件计数、性能输出均正常，console error 为 0。
+- 真实页面验证：桌面 `1440x900` 中节奏区与房间/排行无重叠；Boss 出现后正确显示“首领进行中 / x1”；移动端 `390x844` 继续隐藏右侧战报，Canvas 与底部控制区不重叠。
+- 自然帧采样：3 炮台场景 `drawPlayers()` 平均约 `0.288ms`，P95 `0.7ms`；该采样用于后续同环境回归，不与不同机器/场景数据直接横比。
+- 截图：`C:\tmp\fishjoy-longgoal\desktop-full.png`、`C:\tmp\fishjoy-longgoal\pacing-active.png`、`C:\tmp\fishjoy-longgoal\mobile-full.png`；Canvas 回归位于 `output\pw-longgoal\` 与 `output\pw-longgoal-remote\`。
+- 下一步：加入“本局事件纪要/抢到者”并写入结算；随后做 Boss 高事件量压测与自适应特效档位。
